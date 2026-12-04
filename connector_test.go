@@ -57,12 +57,12 @@ func TestTheConnectionCodeIsReadAndABadOneRefused(t *testing.T) {
 }
 
 func TestVeytriqIsOnlyReachedEncryptedOverTheInternet(t *testing.T) {
-	for _, good := range []string{"https://app.veytriq.com", "https://acme.veytriq.com/", "http://localhost:4100", "http://127.0.0.1:3100", "http://192.168.1.20:4100", "http://10.0.0.5", "http://mac.local:4100", "http://[::1]:4100"} {
+	for _, good := range []string{"https://app.veytriq.example", "https://acme.veytriq.example/", "http://localhost:4100", "http://127.0.0.1:3100", "http://192.168.1.20:4100", "http://10.0.0.5", "http://mac.local:4100", "http://[::1]:4100", "http://api:3000/c/summit"} {
 		if !addressAllowed(good) {
 			t.Errorf("should be allowed: %q", good)
 		}
 	}
-	for _, bad := range []string{"http://app.veytriq.com", "http://203.0.113.7", "ftp://x", "https://", "https://user:pw@app.veytriq.com", "app.veytriq.com", ""} {
+	for _, bad := range []string{"http://app.veytriq.example", "http://203.0.113.7", "http://3405803777", "http://0xcb007107", "ftp://x", "https://", "https://user:pw@app.veytriq.example", "app.veytriq.example", ""} {
 		if addressAllowed(bad) {
 			t.Errorf("should be refused: %q", bad)
 		}

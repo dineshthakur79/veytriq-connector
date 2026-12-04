@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
+	_ "github.com/microsoft/go-mssqldb"
 )
 
 // The database's own floor (spec 34.5): the script grants exactly what was approved here, never a withheld detail.
@@ -129,4 +133,178 @@ func TestTheGrantsScriptHoldsOnARealDatabase(t *testing.T) {
 	if _, err := tx.Exec(ctx, "update cv.site set city = city where false"); err == nil {
 		t.Error("the login could change data")
 	}
+}
+
+// The script is written for a database administrator to run as a whole. Here it is cut into its statements so each can
+// be run in turn: comment lines are dropped and the placeholder password is replaced by the one the test chose.
+func grantsStatements(script, password string) []string {
+	var kept []string
+	for _, line := range strings.Split(script, "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(line), "--") {
+			kept = append(kept, line)
+		}
+	}
+	var out []string
+	for _, statement := range strings.Split(strings.ReplaceAll(strings.Join(kept, "\n"), "<choose a password>", password), ";") {
+		if strings.TrimSpace(statement) != "" {
+			out = append(out, strings.TrimSpace(statement))
+		}
+	}
+	return out
+}
+
+// What the login made by the script must and must not be able to do, the same on every engine: read the approved
+// details of the approved list; be refused a detail that was not approved, a detail that was withheld, another list,
+// and every kind of change. Each refusal must be the database saying no, not some other failure.
+func checkTheLoginHolds(t *testing.T, db *sql.DB, list, other string) {
+	t.Helper()
+	if _, err := db.Exec("select id, org_id, city from " + list); err != nil {
+		t.Fatalf("approved details could not be read: %v", err)
+	}
+	refused := map[string]string{
+		"a detail that was not approved": "select name from " + list,
+		"a detail that was withheld":     "select tax_number from " + list,
+		"every detail of the list":       "select * from " + list,
+		"another list":                   "select * from " + other,
+		"an insert":                      "insert into " + list + " (id, org_id, city) values (99, 1, 'x')",
+		"an update":                      "update " + list + " set city = 'x'",
+		"a delete":                       "delete from " + list,
+	}
+	for what, statement := range refused {
+		if _, err := db.Exec(statement); err == nil {
+			t.Errorf("the database let the login through on %s: %s", what, statement)
+		} else if !strings.Contains(strings.ToLower(err.Error()), "denied") {
+			t.Errorf("%s was refused for another reason: %v", what, err)
+		}
+	}
+}
+
+// The same proof on a real MySQL (VEYTRIQ_GRANTS_MYSQL: an administrator's address, for example
+// root:password@tcp(127.0.0.1:3306)/). MySQL has no rollback for making users, so the test makes its own database
+// and login and removes both at the end, even when it fails. Skipped without the address.
+func TestTheGrantsScriptHoldsOnARealMySQL(t *testing.T) {
+	dsn := os.Getenv("VEYTRIQ_GRANTS_MYSQL")
+	if dsn == "" {
+		t.Skip("VEYTRIQ_GRANTS_MYSQL is not set")
+	}
+	admin, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	suffix := time.Now().UnixNano() % 1_000_000
+	schema := fmt.Sprintf("veytriq_grants_test_%d", suffix)
+	login := fmt.Sprintf("veytriq_grants_test_%d", suffix)
+	password := fmt.Sprintf("Vq-test-%d-pw", suffix)
+	defer func() {
+		admin.Exec("drop user if exists '" + login + "'@'%'")
+		admin.Exec("drop database if exists `" + schema + "`")
+	}()
+	for _, statement := range []string{
+		"create database `" + schema + "`",
+		"create table `" + schema + "`.site (id int primary key, org_id int, city varchar(40), name varchar(40), tax_number varchar(40))",
+		"create table `" + schema + "`.person (id int primary key, name varchar(40))",
+		"insert into `" + schema + "`.site values (1, 1, 'Leeds', 'North', '123')",
+		"insert into `" + schema + "`.person values (1, 'Ann')",
+	} {
+		if _, err := admin.Exec(statement); err != nil {
+			t.Fatalf("the test's own data could not be made: %v", err)
+		}
+	}
+	policy := Policy{
+		Lists:    map[string]PolicyList{schema + ".site": {Details: []string{"id", "org_id", "city", "tax_number"}}},
+		Withheld: []string{schema + ".site.tax_number"},
+	}
+	script, err := grantsScript("mysql", &policy, login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range grantsStatements(script, password) {
+		if _, err := admin.Exec(statement); err != nil {
+			t.Fatalf("the script did not run: %v\n%s", err, script)
+		}
+	}
+	config, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.User, config.Passwd, config.DBName = login, password, ""
+	user, err := sql.Open("mysql", config.FormatDSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer user.Close()
+	checkTheLoginHolds(t, user, "`"+schema+"`.site", "`"+schema+"`.person")
+}
+
+// The same proof on a real SQL Server (VEYTRIQ_GRANTS_MSSQL: an administrator's address, for example
+// sqlserver://sa:password@127.0.0.1:1433). The test makes its own database and login and removes both at the end,
+// even when it fails. Skipped without the address.
+func TestTheGrantsScriptHoldsOnARealSQLServer(t *testing.T) {
+	dsn := os.Getenv("VEYTRIQ_GRANTS_MSSQL")
+	if dsn == "" {
+		t.Skip("VEYTRIQ_GRANTS_MSSQL is not set")
+	}
+	base, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(user *url.Userinfo, database string) *sql.DB {
+		u := *base
+		u.User = user
+		q := u.Query()
+		if database != "" {
+			q.Set("database", database)
+		}
+		u.RawQuery = q.Encode()
+		db, err := sql.Open("sqlserver", u.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return db
+	}
+	admin := open(base.User, "master")
+	defer admin.Close()
+	suffix := time.Now().UnixNano() % 1_000_000
+	database := fmt.Sprintf("veytriq_grants_test_%d", suffix)
+	login := fmt.Sprintf("veytriq_grants_test_%d", suffix)
+	password := fmt.Sprintf("Vq-test-%d-Pw!x", suffix)
+	defer func() {
+		admin.Exec("if db_id('" + database + "') is not null begin alter database [" + database + "] set single_user with rollback immediate; drop database [" + database + "] end")
+		admin.Exec("if exists (select 1 from sys.server_principals where name = '" + login + "') drop login [" + login + "]")
+	}()
+	if _, err := admin.Exec("create database [" + database + "]"); err != nil {
+		t.Fatalf("the test's own database could not be made: %v", err)
+	}
+	inside := open(base.User, database)
+	defer inside.Close()
+	// One connection only, so that every statement runs in the same database.
+	inside.SetMaxOpenConns(1)
+	for _, statement := range []string{
+		"create schema cv",
+		"create table cv.site (id int primary key, org_id int, city varchar(40), name varchar(40), tax_number varchar(40))",
+		"create table cv.person (id int primary key, name varchar(40))",
+		"insert into cv.site values (1, 1, 'Leeds', 'North', '123')",
+		"insert into cv.person values (1, 'Ann')",
+	} {
+		if _, err := inside.Exec(statement); err != nil {
+			t.Fatalf("the test's own data could not be made: %v", err)
+		}
+	}
+	policy := Policy{
+		Lists:    map[string]PolicyList{"cv.site": {Details: []string{"id", "org_id", "city", "tax_number"}}},
+		Withheld: []string{"cv.site.tax_number"},
+	}
+	script, err := grantsScript("sqlserver", &policy, login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range grantsStatements(script, password) {
+		if _, err := inside.Exec(statement); err != nil {
+			t.Fatalf("the script did not run: %v\n%s", err, script)
+		}
+	}
+	user := open(url.UserPassword(login, password), database)
+	defer user.Close()
+	checkTheLoginHolds(t, user, "cv.site", "cv.person")
 }

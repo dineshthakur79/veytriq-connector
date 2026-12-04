@@ -127,7 +127,9 @@ func readCode(code string) (url, key, label string, ok bool) {
 
 // addressAllowed says whether Veytriq may be reached at this address (spec 34, RES-008): always encrypted, except a
 // Veytriq on this same machine or on the private network of a home or office (a trial or a demonstration), which
-// may be plain http. Nothing on the public internet is ever reached without encryption.
+// may be plain http. Nothing on the public internet is ever reached without encryption. A name of one word ("api",
+// as a private install's own server is called on its network) is resolved only on the local network, as a name with
+// a dot could be anywhere; a word of digits is refused, since some resolvers read it as an address.
 func addressAllowed(address string) bool {
 	parsed, err := url.Parse(address)
 	if err != nil || parsed.Host == "" || parsed.User != nil {
@@ -142,9 +144,14 @@ func addressAllowed(address string) bool {
 	return false
 }
 
+var oneWord = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
 func privateHost(host string) bool {
 	host = strings.ToLower(host)
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".local") {
+		return true
+	}
+	if oneWord.MatchString(host) {
 		return true
 	}
 	ip := net.ParseIP(host)
@@ -733,19 +740,7 @@ func serve(port int) (string, error) {
 			personalHeld.Unlock()
 			reply(w, http.StatusOK, map[string]any{"disclosure": currentDisclosure(), "index": map[string]any{"built": built, "values": values}})
 		case r.Method == http.MethodPost && r.URL.Path == "/disclosure":
-			in := body(r)
-			var d Disclosure
-			d.KeepEntries, _ = in["keepEntries"].(bool)
-			if n, ok := in["minGroup"].(float64); ok {
-				d.MinGroup = int(n)
-			}
-			if list, ok := in["personal"].([]any); ok {
-				for _, each := range list {
-					if name, ok := each.(string); ok {
-						d.Personal = append(d.Personal, name)
-					}
-				}
-			}
+			d := disclosureFrom(body(r))
 			if said := setDisclosure(d, approvedPolicy()); said != "" {
 				reply(w, http.StatusBadRequest, map[string]any{"ok": false, "said": said})
 				return

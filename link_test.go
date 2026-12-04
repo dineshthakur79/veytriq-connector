@@ -155,3 +155,35 @@ func TestTheCloudIsPinnedApartInAPrivateInstall(t *testing.T) {
 		t.Fatalf("a key was found where none was given: %s", key)
 	}
 }
+
+func TestLinkBuildsADocumentFromStructureOnly(t *testing.T) {
+	doc := func(message string, extra string) string {
+		return `{"tenantId":"` + tenant + `","catalog":{"tables":[],"roles":["admin"],"anchors":["order"],"sharedLists":[{"key":"regions","name":"Regions","entries":["North","South"]}]},"history":[],"message":` + mustJSON(message) + extra + `}`
+	}
+	sent, taken, refusal := checkLink("document", []byte(doc("A delivery check with up to 500 words of notes", `,"effort":"medium"`)), LinkPolicy{}, noPersonal)
+	if refusal != "" || taken != 1 || strings.Contains(string(sent), "North") || !strings.Contains(string(sent), "Regions") {
+		t.Fatalf("a description was refused, or the shared list's entries left: %s %d %q", sent, taken, refusal)
+	}
+	if sent, _, _ := checkLink("document", []byte(doc("A delivery check", "")), LinkPolicy{Codes: true}, noPersonal); !strings.Contains(string(sent), "North") {
+		t.Errorf("entries the owner allowed were taken out: %s", sent)
+	}
+	for name, raw := range map[string]string{
+		"a file":            doc("Build it from this form", `,"attachments":[{"data":"JVBERi0="}]`),
+		"no description":    doc("  ", ""),
+		"an effort unknown": doc("A delivery check", `,"effort":"max"`),
+		"a catalog of rows": strings.Replace(doc("A delivery check", ""), `"catalog":{`, `"catalog":[{`, 1),
+	} {
+		if _, _, refusal := checkLink("document", []byte(raw), LinkPolicy{Totals: true, Codes: true}, noPersonal); refusal == "" {
+			t.Errorf("%s: let through", name)
+		}
+	}
+	personal := func(text string) int {
+		if strings.Contains(strings.ToLower(text), "ada lovelace") {
+			return 1
+		}
+		return 0
+	}
+	if _, _, refusal := checkLink("document", []byte(doc("A complaint form for Ada Lovelace", "")), LinkPolicy{Totals: true, Codes: true}, personal); !strings.Contains(refusal, "personal") {
+		t.Errorf("a personal value in a description was let through (%q)", refusal)
+	}
+}

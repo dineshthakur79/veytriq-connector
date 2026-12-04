@@ -18,7 +18,7 @@ import (
 )
 
 // The planning link (spec 34.2 and 34.5). A private install asks Veytriq's cloud to plan a question, write an
-// answer's words, suggest questions, or send what it understood of a company (the understanding pack, signed by
+// answer's words, suggest questions, build a document from a description, or send what it understood of a company (the understanding pack, signed by
 // Veytriq and checked by the install before its administrator approves it). Those messages leave through here and nowhere else, as plain text this door
 // can check, never through the tunnel (egress.go), which cannot see inside:
 //
@@ -87,6 +87,44 @@ type understandingAsked struct {
 type suggestAsked struct {
 	TenantID string         `json:"tenantId"`
 	Context  suggestContext `json:"context"`
+}
+
+// A document to build from a person's description (34.6: the builder is given names and kinds, never an entry).
+// The catalog and the draft so far are C0 structure, except the entries of the company's shared lists, which are
+// code lists (C4); the description and the conversation are C7, written by the administrator building it, and
+// screened like every text. A paper form is never sent: in a private install the file stays here.
+type documentAsked struct {
+	TenantID      string        `json:"tenantId"`
+	Catalog       any           `json:"catalog"`
+	History       []linkMessage `json:"history"`
+	Previous      any           `json:"previous,omitempty"`
+	Message       string        `json:"message"`
+	Effort        string        `json:"effort,omitempty"`
+	SignedOutside string        `json:"signedOutside,omitempty"`
+}
+
+var effortShape = regexp.MustCompile(`^(low|medium|high)$`)
+
+// withoutListEntries takes the entries out of the shared lists a catalog names (C4), keeping each list's name.
+func withoutListEntries(catalog any) (any, int) {
+	m, ok := catalog.(map[string]any)
+	if !ok {
+		return catalog, 0
+	}
+	lists, ok := m["sharedLists"].([]any)
+	if !ok {
+		return catalog, 0
+	}
+	taken := 0
+	for _, each := range lists {
+		if list, ok := each.(map[string]any); ok {
+			if entries, ok := list["entries"].([]any); ok && len(entries) > 0 {
+				list["entries"] = []any{}
+				taken++
+			}
+		}
+	}
+	return m, taken
 }
 
 // The keys under which a description of their system holds stored codes and what they mean (C4).
@@ -234,6 +272,29 @@ func checkLink(kind string, raw []byte, allow LinkPolicy, screenText func(string
 		textsOf(m.Context.Lists, &texts)
 		textsOf(m.Context.Recorded, &texts)
 		// Names and kinds only: nothing of any entry is asked for, so there is nothing for blindness to hide.
+		out = m
+	case "document":
+		var m documentAsked
+		if err := strict(raw, &m); err != nil {
+			return nil, 0, "Refused here: the message does not fit what a document to build may hold"
+		}
+		if _, isMap := m.Catalog.(map[string]any); !uuidShape.MatchString(m.TenantID) || !isMap || strings.TrimSpace(m.Message) == "" || (m.Effort != "" && !effortShape.MatchString(m.Effort)) {
+			return nil, 0, "Refused here: the message does not fit what a document to build may hold"
+		}
+		for _, each := range m.History {
+			if each.Role != "user" && each.Role != "assistant" {
+				return nil, 0, "Refused here: the message does not fit its contract"
+			}
+			texts = append(texts, each.Content)
+		}
+		if !allow.Codes {
+			m.Catalog, taken = withoutListEntries(m.Catalog)
+		}
+		textsOf(m.Catalog, &texts)
+		textsOf(m.Previous, &texts)
+		texts = append(texts, m.Message, m.SignedOutside)
+		// What a form asks is written by the person building it, not read from any entry: there is nothing for
+		// blindness to hide, and the figures in it ("up to 500 words") are the form's own.
 		out = m
 	case "understanding":
 		var m understandingAsked

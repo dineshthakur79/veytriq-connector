@@ -2,9 +2,15 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -263,7 +269,6 @@ func TestWhatASystemSaysOfItselfLeavesByClass(t *testing.T) {
 
 func TestAskingTwiceDoesNotRevealAWithheldGroup(t *testing.T) {
 	t.Setenv("VEYTRIQ_CONNECTOR_HOME", t.TempDir())
-	totalsHeld.loaded = false
 	d := Disclosure{MinGroup: 11}
 	all := Plan{Text: "select sum(amount), count(*) from invoice", Tables: []string{"invoice"}, Aggregate: true, Outputs: []PlanOutput{{Name: "amount", Kind: "aggregate"}}}
 	butOne := all
@@ -286,8 +291,8 @@ func TestAskingTwiceDoesNotRevealAWithheldGroup(t *testing.T) {
 	if _, withheld := discloseRepeated(d, "https://cloud", &far, [][]any{{40000.0, 60.0}}, now); withheld != 0 {
 		t.Error("a total far from any sent was withheld")
 	}
-	// Remembered across a restart, and per destination: another place has had nothing.
-	totalsHeld.loaded = false
+	// Remembered across a restart (the record is read afresh for every answer), and per destination: another place
+	// has had nothing.
 	if _, withheld := discloseRepeated(d, "https://cloud", &butOne, [][]any{{90200.0, 119.0}}, now); withheld != 1 {
 		t.Error("what was sent was forgotten after a restart")
 	}
@@ -297,5 +302,103 @@ func TestAskingTwiceDoesNotRevealAWithheldGroup(t *testing.T) {
 	// With no group size, as before, nothing is held back or remembered.
 	if _, withheld := discloseRepeated(Disclosure{}, "https://cloud", &butOne, [][]any{{1.0, 1.0}}, now); withheld != 0 {
 		t.Error("withheld with no group size")
+	}
+}
+
+// The record holds when answers come at once, when another process shares the folder, when a door stopped holding
+// the lock, and when the record cannot be read or written.
+func TestTheRecordOfTotalsSentHoldsUnderStrain(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("VEYTRIQ_CONNECTOR_HOME", home)
+	d := Disclosure{MinGroup: 11}
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	plan := func(i int) Plan {
+		return Plan{Text: fmt.Sprintf("select sum(amount), count(*) from invoice where id <> $%d", i), Tables: []string{"invoice"}, Aggregate: true, Outputs: []PlanOutput{{Name: "amount", Kind: "aggregate"}}}
+	}
+	// Forty different reads at once, each a total one entry apart from the next: only totals at least the group size
+	// apart from every other one let out may leave, whatever the order they ran in.
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	let := []float64{}
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			p := plan(i)
+			size := float64(100 + i)
+			if kept, _ := discloseRepeated(d, "https://cloud", &p, [][]any{{1.0, size}}, now); len(kept) == 1 {
+				mu.Lock()
+				let = append(let, size)
+				mu.Unlock()
+			}
+		}(i)
+	}
+	wg.Wait()
+	sort.Float64s(let)
+	for i := 1; i < len(let); i++ {
+		if let[i]-let[i-1] < 11 {
+			t.Fatalf("two totals fewer than the group size apart both left: %v", let)
+		}
+	}
+	if len(let) < 2 {
+		t.Errorf("legitimate totals far apart were withheld: %v", let)
+	}
+	// Another process sharing the folder wrote to the record: this one answers from it, not from a copy of its own.
+	other := map[string][]sentTotal{}
+	raw, _ := os.ReadFile(totalsFile())
+	_ = json.Unmarshal(raw, &other)
+	p := plan(500)
+	probe := [][]any{{1.0, 600.0}}
+	ofKept, _ := discloseRepeated(d, "https://cloud", &p, probe, now)
+	if len(ofKept) != 1 {
+		t.Fatal("a fresh total was withheld")
+	}
+	_ = os.WriteFile(totalsFile(), raw, 0o600) // the other process's record, without the 600 just let out
+	all := readTotals()
+	all["https://cloud"] = append(all["https://cloud"], sentTotal{Of: all["https://cloud"][0].Of, Read: "other-process", Size: 700, At: "2026-12-04T10:00:00Z"})
+	_ = writeTotals(all)
+	q := plan(501)
+	if kept, withheld := discloseRepeated(d, "https://cloud", &q, [][]any{{1.0, 699.0}}, now); withheld != 1 || len(kept) != 0 {
+		t.Error("a total sent by another process sharing the folder was not seen")
+	}
+	// A lock left by a door that stopped holding it is taken over once stale; a fresh one is waited for.
+	_ = os.WriteFile(totalsLockFile(), nil, 0o600)
+	old := time.Now().Add(-time.Minute)
+	_ = os.Chtimes(totalsLockFile(), old, old)
+	r := plan(502)
+	if _, withheld := discloseRepeated(d, "https://cloud", &r, [][]any{{1.0, 900.0}}, now); withheld != 0 {
+		t.Error("a stale lock blocked answers")
+	}
+	// A record that cannot be read is set aside beside it, not lost.
+	_ = os.WriteFile(totalsFile(), []byte("{half"), 0o600)
+	s := plan(503)
+	discloseRepeated(d, "https://cloud", &s, [][]any{{1.0, 1000.0}}, now)
+	if aside, _ := filepath.Glob(totalsFile() + ".unreadable-*"); len(aside) != 1 {
+		t.Error("an unreadable record was not set aside")
+	}
+	// What cannot be remembered is not sent.
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(home, 0o500)
+		defer os.Chmod(home, 0o700)
+		u := plan(504)
+		if kept, withheld := discloseRepeated(d, "https://cloud", &u, [][]any{{1.0, 2000.0}}, now); len(kept) != 0 || withheld != 1 {
+			t.Error("a total left though it could not be remembered")
+		}
+	}
+}
+
+func TestThePageKeepsEveryChoiceItShows(t *testing.T) {
+	var in map[string]any
+	if err := json.Unmarshal([]byte(`{"keepEntries":true,"minGroup":11,"personal":["gymdesk.mbr_mast.mbr_nm"],"sizes":true,"ranges":false,"codes":true,"notes":false}`), &in); err != nil {
+		t.Fatal(err)
+	}
+	got := disclosureFrom(in)
+	want := Disclosure{KeepEntries: true, MinGroup: 11, Personal: []string{"gymdesk.mbr_mast.mbr_nm"}, Sizes: true, Codes: true}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("kept %+v, want %+v", got, want)
+	}
+	// Nothing said is nothing let out.
+	if !reflect.DeepEqual(disclosureFrom(map[string]any{}), Disclosure{}) {
+		t.Fatal("an empty choice let something out")
 	}
 }

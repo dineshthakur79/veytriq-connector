@@ -45,6 +45,28 @@ type Disclosure struct {
 	Notes bool `json:"notes,omitempty"`
 }
 
+// disclosureFrom is what the page asked to keep: every choice it shows, the classes of what a system says of itself
+// included. A choice left out stays as it is by default, which keeps it here.
+func disclosureFrom(in map[string]any) Disclosure {
+	var d Disclosure
+	d.KeepEntries, _ = in["keepEntries"].(bool)
+	if n, ok := in["minGroup"].(float64); ok {
+		d.MinGroup = int(n)
+	}
+	if list, ok := in["personal"].([]any); ok {
+		for _, each := range list {
+			if name, ok := each.(string); ok {
+				d.Personal = append(d.Personal, name)
+			}
+		}
+	}
+	d.Sizes, _ = in["sizes"].(bool)
+	d.Ranges, _ = in["ranges"].(bool)
+	d.Codes, _ = in["codes"].(bool)
+	d.Notes, _ = in["notes"].(bool)
+	return d
+}
+
 func disclosureFile() string    { return filepath.Join(folder(), "disclosure.json") }
 func personalIndexFile() string { return filepath.Join(folder(), "personal-index.json") }
 
@@ -525,10 +547,68 @@ const sentTotalsMost = 20000
 
 func totalsFile() string { return filepath.Join(folder(), "totals-sent.json") }
 
-var totalsHeld struct {
-	sync.Mutex
-	loaded bool
-	to     map[string][]sentTotal
+// totalsHeld serialises this process's answers; totalsLock serialises processes sharing the folder (a second door
+// started on the same computer, or the same folder mounted by two containers). The record is read afresh under both
+// for every answer, so no process answers from a stale copy, and it is replaced whole (written aside, then renamed),
+// so a stop part-way through never leaves half a record behind.
+var totalsHeld sync.Mutex
+
+const totalsLockStale = 30 * time.Second
+
+func totalsLockFile() string { return filepath.Join(folder(), "totals-sent.lock") }
+
+// lockTotals takes the folder's lock, waiting up to ten seconds. A lock older than totalsLockStale was left by a
+// process that stopped while holding it, and is taken over.
+func lockTotals() (func(), error) {
+	if err := os.MkdirAll(folder(), 0o700); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		f, err := os.OpenFile(totalsLockFile(), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			f.Close()
+			return func() { _ = os.Remove(totalsLockFile()) }, nil
+		}
+		if !os.IsExist(err) {
+			return nil, err
+		}
+		if info, statErr := os.Stat(totalsLockFile()); statErr == nil && time.Since(info.ModTime()) > totalsLockStale {
+			_ = os.Remove(totalsLockFile())
+			continue
+		}
+		if time.Now().After(deadline) {
+			return nil, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// readTotals reads the record. A record that cannot be read (changed by hand, or from an older door) is set aside
+// beside it, never silently dropped, and the record starts again.
+func readTotals() map[string][]sentTotal {
+	all := map[string][]sentTotal{}
+	raw, err := os.ReadFile(totalsFile())
+	if err != nil {
+		return all
+	}
+	if json.Unmarshal(raw, &all) != nil {
+		_ = os.Rename(totalsFile(), totalsFile()+".unreadable-"+time.Now().UTC().Format("20060102T150405Z"))
+		return map[string][]sentTotal{}
+	}
+	return all
+}
+
+func writeTotals(all map[string][]sentTotal) error {
+	raw, err := json.Marshal(all)
+	if err != nil {
+		return err
+	}
+	aside := totalsFile() + ".writing"
+	if err := os.WriteFile(aside, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(aside, totalsFile())
 }
 
 // discloseRepeated withholds a group whose total, set beside one already sent to the same place for the same group
@@ -553,14 +633,14 @@ func discloseRepeated(d Disclosure, to string, plan *Plan, rows [][]any, now tim
 	read := hex.EncodeToString(readSum[:8])
 	totalsHeld.Lock()
 	defer totalsHeld.Unlock()
-	if !totalsHeld.loaded {
-		totalsHeld.to = map[string][]sentTotal{}
-		if raw, err := os.ReadFile(totalsFile()); err == nil {
-			_ = json.Unmarshal(raw, &totalsHeld.to)
-		}
-		totalsHeld.loaded = true
+	unlock, err := lockTotals()
+	if err != nil {
+		// Without the record, nothing can be checked against what went before: every group is withheld this once.
+		return [][]any{}, len(rows)
 	}
-	sent := totalsHeld.to[to]
+	defer unlock()
+	all := readTotals()
+	sent := all[to]
 	kept := make([][]any, 0, len(rows))
 	withheld := 0
 	at := now.UTC().Format("2006-01-02T15:04:05Z")
@@ -599,9 +679,10 @@ func discloseRepeated(d Disclosure, to string, plan *Plan, rows [][]any, now tim
 	if len(sent) > sentTotalsMost {
 		sent = sent[len(sent)-sentTotalsMost:]
 	}
-	totalsHeld.to[to] = sent
-	if raw, err := json.Marshal(totalsHeld.to); err == nil && os.MkdirAll(folder(), 0o700) == nil {
-		_ = os.WriteFile(totalsFile(), raw, 0o600)
+	all[to] = sent
+	if writeTotals(all) != nil {
+		// What cannot be remembered is not sent: a later read could not be checked against it.
+		return [][]any{}, len(rows)
 	}
 	return kept, withheld
 }

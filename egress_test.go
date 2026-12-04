@@ -20,11 +20,11 @@ func TestOnlyVeytriqAndApprovedDestinationsMayBeReached(t *testing.T) {
 		port int
 		ok   bool
 	}{
-		{"app.veytriq.com", 443, true},
-		{"APP.Veytriq.com.", 443, true},
-		{"app.veytriq.com", 80, false},
-		{"evil.app.veytriq.com", 443, false},
-		{"app.veytriq.com.evil.com", 443, false},
+		{"app.veytriq.example", 443, true},
+		{"APP.Veytriq.example.", 443, true},
+		{"app.veytriq.example", 80, false},
+		{"evil.app.veytriq.example", 443, false},
+		{"app.veytriq.example.evil.com", 443, false},
 		{"smtp.example.com", 587, true},
 		{"smtp.example.com", 443, false},
 		{"login.example.com", 443, true},
@@ -33,14 +33,14 @@ func TestOnlyVeytriqAndApprovedDestinationsMayBeReached(t *testing.T) {
 		{"api.anthropic.com", 443, false},
 	}
 	for _, c := range cases {
-		if _, ok := egressAllowed("https://app.veytriq.com", policy, c.host, c.port); ok != c.ok {
+		if _, ok := egressAllowed("https://app.veytriq.example", policy, c.host, c.port); ok != c.ok {
 			t.Errorf("%s:%d allowed=%v, want %v", c.host, c.port, ok, c.ok)
 		}
 	}
-	if _, ok := egressAllowed("http://app.veytriq.com", nil, "app.veytriq.com", 443); ok {
+	if _, ok := egressAllowed("http://app.veytriq.example", nil, "app.veytriq.example", 443); ok {
 		t.Error("an address that is not https was pinned")
 	}
-	if _, ok := egressAllowed("https://app.veytriq.com", nil, "smtp.example.com", 587); ok {
+	if _, ok := egressAllowed("https://app.veytriq.example", nil, "smtp.example.com", 587); ok {
 		t.Error("a destination was let out with no policy approved here")
 	}
 }
@@ -67,7 +67,7 @@ func TestTheTunnelLetsOutOnlyWhatIsApprovedAndRecordsEverySending(t *testing.T) 
 	var sent []SentEntry
 	dialled := []string{}
 	handler := egressHandler(
-		func() string { return "https://app.veytriq.com" },
+		func() string { return "https://app.veytriq.example" },
 		func() *Policy {
 			return &Policy{Destinations: []Destination{{Name: "Our mail", Host: "smtp.example.com", Port: 587}}}
 		},

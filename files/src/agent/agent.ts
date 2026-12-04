@@ -83,7 +83,8 @@ export function readOnlyStatement(text: unknown): boolean {
 }
 
 /** Whether Veytriq may be reached at this address (spec 34, RES-008): always encrypted, except a Veytriq on this
- * machine or on the private network of a home or office (a trial or a demonstration). */
+ * machine or on the private network of a home or office (a trial or a demonstration), or a name of one word ("api", as
+ * a private install's own server is called on its network), which is resolved only on the local network. */
 export function addressAllowed(address: string): boolean {
   let parsed: URL;
   try {
@@ -96,6 +97,7 @@ export function addressAllowed(address: string): boolean {
   if (parsed.protocol !== "http:") return false;
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host === "::1") return true;
+  if (/^[a-z][a-z0-9-]*$/.test(host)) return true;
   const four = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/)?.slice(1).map(Number);
   if (!four) return false;
   const [a, b] = four as [number, number];

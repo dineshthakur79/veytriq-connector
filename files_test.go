@@ -94,7 +94,7 @@ func TestStartingByItselfCopiesTheProgramAndRemovalTakesItAway(t *testing.T) {
 }
 
 func TestACodeThatPointsAtThisMachineIsSaidNotRefused(t *testing.T) {
-	for address, want := range map[string]bool{"http://localhost:4100": true, "http://127.0.0.1:3100": true, "https://acme.veytriq.com": false, "https://localhost.example.com": false} {
+	for address, want := range map[string]bool{"http://localhost:4100": true, "http://127.0.0.1:3100": true, "https://acme.veytriq.example": false, "https://localhost.example.com": false} {
 		if pointsAtThisMachine(address) != want {
 			t.Errorf("%s should be %v", address, want)
 		}
