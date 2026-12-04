@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Veytriq connector</title>
+<style>
+  :root { color-scheme: light dark; --ink:#16161a; --muted:#6b6b76; --line:#e3e3ea; --bg:#f6f6f9; --card:#fff; --accent:#5b5bd6; --ok:#12805c; --bad:#b42318; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#f1f1f4; --muted:#a0a0ad; --line:#2c2c35; --bg:#101012; --card:#18181c; --accent:#8f8ff0; --ok:#4ad0a0; --bad:#ff8a7a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  main { max-width:680px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { font-size:24px; letter-spacing:-0.02em; margin:0 0 4px; }
+  h2 { font-size:16px; margin:0 0 4px; }
+  p { margin:0 0 10px; } .muted { color:var(--muted); } .small { font-size:13px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-top:16px; }
+  label { display:block; font-size:13px; font-weight:600; margin:12px 0 4px; }
+  input[type=text], input[type=password], input[type=number], select, textarea { width:100%; padding:9px 11px; font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:8px; }
+  textarea { min-height:74px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; } .row > div { flex:1 1 180px; }
+  button { font:inherit; font-weight:600; padding:9px 16px; border-radius:8px; border:1px solid var(--line); background:transparent; color:inherit; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.5; cursor:default; }
+  .tools { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+  .said { margin-top:12px; font-weight:600; } .ok { color:var(--ok); } .bad { color:var(--bad); }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--muted); margin-right:8px; }
+  .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); }
+  ul { list-style:none; margin:8px 0 0; padding:0; } li { padding:8px 0; border-top:1px solid var(--line); font-size:13px; }
+  li code { display:block; color:var(--muted); font-size:11px; white-space:pre-wrap; word-break:break-word; margin-top:2px; }
+  .check { display:flex; gap:8px; align-items:center; font-weight:400; }
+  .segment { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; margin:4px 0 8px; }
+  .segment button { border:0; border-radius:0; font-weight:500; }
+  .segment button[aria-pressed=true] { background:var(--accent); color:#fff; }
+  li .n { float:right; font-variant-numeric:tabular-nums; color:var(--muted); }
+  .pick { display:flex; gap:8px; } .pick input { flex:1 1 auto; }
+  .progress { margin-top:12px; } .progress p { margin:0 0 6px; font-size:13px; font-variant-numeric:tabular-nums; }
+  .bar { height:6px; border-radius:3px; background:var(--line); overflow:hidden; }
+  .bar span { display:block; height:100%; width:0; background:var(--accent); transition:width .4s; }
+  pre { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:10px; font-size:12px; white-space:pre-wrap; word-break:break-word; max-height:260px; overflow:auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Veytriq connector</h1>
+  <p class="muted">This small program lets Veytriq read a database, or an Access, Excel or FoxPro file, on this machine or in this office. It only ever calls out to Veytriq: nothing is opened in your firewall. It can only read, and the data stays here: only the answers to what you ask leave this machine. The login you give stays on this machine.</p>
+
+  <section id="status" hidden>
+    <h2><span class="dot" id="dot"></span><span id="headline"></span></h2>
+    <p class="muted small" id="detail"></p>
+    <p class="small" id="where"></p>
+    <p class="said bad" id="problem" role="alert" hidden></p>
+    <p class="said bad" id="local" hidden>This connector's code points at this same computer. If Veytriq is hosted elsewhere, make a new connector there and paste its code.</p>
+    <div class="progress" id="progress-status" hidden><p></p><div class="bar"><span></span></div></div>
+    <label class="check" style="margin-top:16px"><input type="checkbox" id="auto"> Start by itself whenever I sign in to this computer</label>
+    <p class="muted small" id="autonote"></p>
+    <div class="tools">
+      <button id="change">Change what is read</button>
+      <button id="disconnect">Disconnect and forget everything</button>
+      <button id="quit">Turn the connector off</button>
+    </div>
+  </section>
+
+  <section id="form">
+    <h2>1. The connection code</h2>
+    <p class="muted small">Veytriq showed it once when this connector was created. Paste it here.</p>
+    <textarea id="code" placeholder="vqc_..." spellcheck="false" autocomplete="off"></textarea>
+
+    <h2 style="margin-top:20px">2. What to read</h2>
+    <div class="segment" role="group" aria-label="What to read">
+      <button type="button" id="pick-database" aria-pressed="true">A database server</button>
+      <button type="button" id="pick-file" aria-pressed="false">A file (Access, Excel or FoxPro)</button>
+    </div>
+    <div id="as-file" hidden>
+      <p class="muted small">A Microsoft Access database (.accdb, .mdb), an Excel workbook (.xlsx), a .csv file, or FoxPro files (a .dbf list, a .dbc container, or the folder that holds them), on this computer or a shared drive. The file is never changed and never leaves this computer: the connector keeps a working copy of it here, in its own folder, and reads it again when the file changes. Reading a large file the first time can take several minutes.</p>
+      <label for="path">Where the file is</label>
+      <div class="pick"><input type="text" id="path" autocomplete="off" spellcheck="false"><button type="button" id="browse">Browse…</button></div>
+      <p class="muted small" style="margin-top:6px">Press Browse to choose it, or type where it is. A folder of several files can be typed too.</p>
+      <div id="found" hidden>
+        <h2 style="margin-top:16px">What was found</h2>
+        <ul id="found-lists"></ul>
+        <h2 style="margin-top:16px">Left out, or read with care</h2>
+        <ul id="found-notes" class="muted"></ul>
+      </div>
+    </div>
+    <div id="as-database">
+    <p class="muted small">Give a login that can only read. Veytriq never changes anything, and this checks that it could not.</p>
+    <div class="row">
+      <div><label for="engine">Kind of database</label>
+        <select id="engine"><option value="sqlserver">SQL Server</option><option value="mysql">MySQL or MariaDB</option><option value="postgresql">PostgreSQL</option></select></div>
+      <div><label for="database">The database's name</label><input type="text" id="database" autocomplete="off"></div>
+    </div>
+    <div class="row">
+      <div><label for="server">Server</label><input type="text" id="server" value="localhost" autocomplete="off"></div>
+      <div><label for="port">Port (leave empty for the usual one)</label><input type="number" id="port" min="1" max="65535"></div>
+    </div>
+    <p class="muted small" style="margin-top:6px">For SQL Server Express on this machine the server is usually <b>localhost\SQLEXPRESS</b>.</p>
+    <div class="row">
+      <div><label for="user">Login</label><input type="text" id="user" autocomplete="off"></div>
+      <div><label for="password">Password</label><input type="password" id="password" autocomplete="new-password"></div>
+    </div>
+    <div id="windowsOnly" hidden>
+      <label class="check"><input type="checkbox" id="windows"> Sign in as the Windows user running this connector, with no login or password typed here (for a SQL Server that only accepts Windows sign-in)</label>
+    </div>
+    <div class="row">
+      <div><label for="secure">Protecting the connection</label>
+        <select id="secure">
+          <option value="trust">Encrypted, trusting this server's own certificate (usual in your own office)</option>
+          <option value="strict">Encrypted, and the server's certificate must be one this machine already trusts</option>
+          <option value="off">Not encrypted (only for a very old server that cannot encrypt, on this same machine or network)</option>
+        </select></div>
+    </div>
+    </div>
+    <label class="check" style="margin-top:16px"><input type="checkbox" id="autoform" checked> Start by itself whenever I sign in to this computer, so it keeps running after a restart</label>
+    <div class="tools">
+      <button id="check">Check it can be read</button>
+      <button class="primary" id="connect">Connect to Veytriq</button>
+    </div>
+    <div class="progress" id="progress-form" hidden><p></p><div class="bar"><span></span></div></div>
+    <p class="said" id="said" role="status"></p>
+  </section>
+
+  <section id="policy" hidden>
+    <h2>What Veytriq may read</h2>
+    <p class="muted small">This connector checks every read against what was approved on this computer, whatever Veytriq asks: the companies it reads for, the lists and details, the details whose values never leave, and the most lines one read may bring back.</p>
+    <p class="small" id="policy-now"></p>
+    <div id="policy-wait" hidden>
+      <p class="said bad" id="policy-wait-said"></p>
+      <ul id="policy-more"></ul>
+      <label for="policy-by">Your name</label><input type="text" id="policy-by" autocomplete="name">
+      <div class="tools"><button class="primary" id="policy-approve">Approve what Veytriq asks to read</button></div>
+      <p class="said" id="policy-said" role="status"></p>
+    </div>
+    <div id="grants-part" hidden>
+      <p class="muted small">Your database can enforce the same approval itself. Give this to whoever looks after your database: it makes a login that can read only the approved lists and details, and nothing else, whatever is asked.</p>
+      <div class="tools"><button id="grants">Show the login's permissions for your database</button> <button id="copygrants" hidden>Copy</button></div>
+      <pre id="grantstext" hidden></pre>
+    </div>
+  </section>
+
+  <section id="limits" hidden>
+    <h2>How hard Veytriq may work your database</h2>
+    <p class="muted small">Set here, on this computer; Veytriq cannot change them. In quiet hours the connector still answers questions, but refuses heavy work: reading the whole structure, and summaries of what is unclear.</p>
+    <label for="atonce">Reads at once</label>
+    <select id="atonce"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select>
+    <label for="quietfrom">Quiet hours, in this computer's time: from</label><input type="time" id="quietfrom">
+    <label for="quietto">to</label><input type="time" id="quietto">
+    <div class="tools"><button id="savelimits">Keep these</button></div>
+    <p class="said" id="limits-said" role="status"></p>
+  </section>
+
+  <section id="leaves" hidden>
+    <h2>What may leave this computer</h2>
+    <p class="muted small">Set here, on this computer; Veytriq cannot loosen it. Every answer the connector sends is checked first against what it says it holds.</p>
+    <label><input type="checkbox" id="keepentries"> Entries stay here: only counts and totals may leave</label>
+    <label for="mingroup">Leave out totals over fewer entries than</label>
+    <select id="mingroup"><option value="0">no limit</option><option value="5">5</option><option value="11">11</option><option value="20">20</option><option value="50">50</option></select>
+    <p class="muted small">Where the rest would show what was left out, more groups are left out with it.</p>
+    <label for="personal">Details that hold personal values, one per line (for example cv.client.name)</label>
+    <textarea id="personal" rows="3"></textarea>
+    <p class="muted small">Their values are kept here as fingerprints, never as written and never sent, so text can be checked for them before it leaves. <span id="index-said"></span></p>
+    <div class="tools"><button id="saveleaves">Keep these</button> <button id="buildindex">Read the personal values now</button></div>
+    <p class="said" id="leaves-said" role="status"></p>
+  </section>
+
+  <section id="reads" hidden>
+    <h2>What has been read</h2>
+    <p class="muted small">Kept on this machine, in <span id="kept"></span>. It holds what was asked and how many lines came back, never a value.</p>
+    <ul id="list"></ul>
+  </section>
+
+  <section id="support" hidden>
+    <h2>If something does not work</h2>
+    <p class="muted small">This is a short record of what happened to the connector, in plain words. It holds no entries, no logins and no code. Copy it and send it to whoever is helping you.</p>
+    <div class="tools" style="margin-top:8px">
+      <button id="events">Show what happened</button>
+      <button id="remove">Remove the connector from this computer</button>
+    </div>
+    <pre id="eventtext" hidden></pre>
+    <div class="tools" id="eventtools" hidden><button id="copyevents">Copy it</button></div>
+    <p class="muted small">Removing deletes the connector's settings, its records, the working copies of files and its start-up entry. It leaves only the file you downloaded, which you can then delete.</p>
+  </section>
+</main>
+<script>
+const token = "{{TOKEN}}";
+const $ = (id) => document.getElementById(id);
+const call = async (method, path, body) => {
+  const response = await fetch(path, { method, headers: { "content-type": "application/json", "x-connector-token": token }, body: body ? JSON.stringify(body) : undefined });
+  return { status: response.status, body: await response.json().catch(() => ({})) };
+};
+let place = "database";
+const choose = (p) => { place = p; $("pick-database").setAttribute("aria-pressed", String(p === "database")); $("pick-file").setAttribute("aria-pressed", String(p === "file")); $("as-file").hidden = p !== "file"; $("as-database").hidden = p !== "database"; };
+$("pick-database").onclick = () => choose("database");
+$("pick-file").onclick = () => choose("file");
+const q = (t) => "“" + t + "”";
+const many = (n, one, more) => n + " " + (n === 1 ? one : more);
+const NOTE = {
+  hidden_sheet: (n) => "Sheet " + q(n.list) + " is hidden, so it was left out.",
+  chart_sheet: (n) => q(n.list) + " is a chart, not a list, so it was left out.",
+  charts: (n) => many(n.count, "chart", "charts") + " on " + q(n.list) + (n.count === 1 ? " was" : " were") + " left out.",
+  merged_cells: (n) => q(n.list) + " has merged cells; each was read as one value.",
+  no_table: (n) => q(n.list) + " holds no list with a line of headings, so it was left out.",
+  title_lines: (n) => many(n.count, "line", "lines") + " above the headings in " + q(n.list) + (n.count === 1 ? " was" : " were") + " left out.",
+  empty_lines: (n) => many(n.count, "empty line", "empty lines") + " in " + q(n.list) + (n.count === 1 ? " was" : " were") + " skipped.",
+  totals_line: (n) => "The totals line in " + q(n.list) + " was left out.",
+  after_table: (n) => many(n.count, "line", "lines") + " below the list in " + q(n.list) + (n.count === 1 ? " was" : " were") + " left out.",
+  outside_table: (n) => many(n.count, "line", "lines") + " in " + q(n.list) + (n.count === 1 ? " has" : " have") + " values beside the list; those values were left out.",
+  no_heading: (n) => "A detail in " + q(n.list) + " had no heading; it is called " + q(n.detail) + ".",
+  same_heading: (n) => "Two details in " + q(n.list) + " are headed " + q(n.detail) + "; the second is numbered.",
+  pictures: (n) => "Pictures and attachments in " + q(n.list) + " (" + n.detail + ") were left out.",
+  sign_in_secret: (n) => "A sign-in secret in " + q(n.list) + " (" + n.detail + ") was left out. It is never read.",
+  linked_list: (n) => q(n.list) + " is linked from another file, so it was left out.",
+  empty_list: (n) => q(n.list) + " has no entries, so it was left out.",
+  deleted_entries: (n) => many(n.count, "entry", "entries") + " marked as deleted in " + q(n.list) + (n.count === 1 ? " was" : " were") + " left out.",
+  mixed_values: (n) => q(n.detail) + " in " + q(n.list) + " holds mostly figures or dates but some words, so it is kept as words.",
+  dates_day_first: (n) => "Dates in " + q(n.detail) + " of " + q(n.list) + " could be read either way round; they were read day first.",
+  dates_month_first: (n) => "Dates in " + q(n.detail) + " of " + q(n.list) + " could be read either way round; they were read month first.",
+  decimal_comma: (n) => "Numbers in " + q(n.list) + " are written with a decimal comma.",
+  older_encoding: (n) => q(n.list) + " is saved in the older Windows lettering, and was read as such.",
+  link_broken: (n) => many(n.count, "entry", "entries") + " in " + q(n.list) + " point at entries of " + q(n.detail) + " that are not there.",
+  link_not_unique: (n) => "The file links " + q(n.list) + " to " + q(n.detail) + ", but " + many(n.count, "entry", "entries") + " of " + q(n.detail) + " share the value it links by, so that link is not used.",
+  open_elsewhere: (n) => q(n.list) + " was open in another program while it was read. It was read as it stood at that moment.",
+  changed_while_read: (n) => q(n.list) + " changed while it was being read. It will be read again by itself.",
+  no_key: (n) => "Nothing in " + q(n.list) + " tells its entries apart on its own.",
+};
+const showFound = (found) => {
+  $("found").hidden = !found;
+  if (!found) return;
+  $("found-lists").innerHTML = ""; $("found-notes").innerHTML = "";
+  for (const list of found.lists) { const li = document.createElement("li"); li.textContent = list.name; const n = document.createElement("span"); n.className = "n"; n.textContent = list.entries === 1 ? "1 entry" : list.entries.toLocaleString() + " entries"; li.appendChild(n); $("found-lists").appendChild(li); }
+  for (const note of found.notes) { const li = document.createElement("li"); li.textContent = (NOTE[note.what] || (() => ""))(note); if (li.textContent) $("found-notes").appendChild(li); }
+};
+const typed = () => ({ place, path: $("path").value, autostart: $("autoform").checked, code: $("code").value, engine: $("engine").value, server: $("server").value, port: $("port").value, database: $("database").value, user: $("user").value, password: $("password").value, secure: $("secure").value, windows: $("windows").checked });
+const say = (text, good) => { $("said").textContent = text; $("said").className = "said " + (good ? "ok" : "bad"); };
+let editing = false;
+const showProgress = (id, r) => {
+  const box = $(id); box.hidden = !r; if (!r) return;
+  const n = (x) => x.toLocaleString();
+  const secs = Math.max(0, Math.round((Date.now() - new Date(r.startedAt).getTime()) / 1000));
+  const whole = r.about ? Math.min(1, r.done / r.about) : 0;
+  const text = r.step === "linking" ? "Linking the lists to one another" :
+    !r.list ? "Opening the file" :
+    (r.step === "reading" ? "Reading " : "Keeping ") + q(r.list) + ": " + n(r.done) + " of " + (r.step === "reading" ? "about " : "") + n(r.about) + " entries" + (r.of ? " · list " + r.at + " of " + r.of : "") + (r.step === "keeping" ? ", on this machine" : "");
+  box.querySelector("p").textContent = text + " · " + secs + "s so far";
+  const part = r.of ? ((r.at - 1 + whole) / r.of) : 0;
+  box.querySelector(".bar span").style.width = Math.round((r.step === "reading" ? part * 0.7 : r.step === "keeping" ? 0.7 + part * 0.28 : 0.99) * 100) + "%";
+};
+let timer;
+const poll = (ms) => { clearTimeout(timer); timer = setTimeout(refresh, ms); };
+async function refresh() {
+  const { body: s } = await call("GET", "/state").catch(() => ({ body: {} }));
+  poll(s.reading ? 700 : 4000);
+  const set = s.set;
+  if (set) showPolicy(); else $("policy").hidden = true;
+  if (set && set.place !== "file") showLimits(); else $("limits").hidden = true;
+  if (set && set.place !== "file") showLeaves(); else $("leaves").hidden = true;
+  if (!s.filesPart) { $("pick-file").disabled = true; $("pick-file").title = "Files are read by the other download, the connector for files (Access, Excel, FoxPro, CSV). This one is for databases."; }
+  showProgress("progress-form", $("form").hidden ? null : s.reading);
+  showProgress("progress-status", $("form").hidden ? s.reading : null);
+  $("status").hidden = !set;
+  $("form").hidden = Boolean(set) && !editing;
+  $("reads").hidden = !set;
+  $("support").hidden = false;
+  $("auto").checked = Boolean(s.autostart);
+  $("autonote").textContent = s.autostart ? "It starts again each time you sign in to this computer, without opening this page." : "It stays on only while it is open. After a restart of this computer, open it again.";
+  if (!set) return;
+  $("problem").hidden = !s.problem; $("problem").textContent = s.problem || "";
+  $("local").hidden = !set.local;
+  const good = s.contact === "connected";
+  $("dot").className = "dot " + (good ? "ok" : s.contact === "never" ? "" : "bad");
+  $("headline").textContent = good ? "Connected to Veytriq" : s.contact === "refused" ? "Veytriq no longer accepts this connector" : s.contact === "unreachable" ? "Veytriq cannot be reached right now. Trying again by itself" : "Connecting to Veytriq…";
+  $("detail").textContent = (set.label ? "“" + set.label + "”. " : "") + (set.place === "file" ? "Reading the file " + q(set.path) + " on this computer" + (s.file && s.file.readAt ? ", last read at " + new Date(s.file.readAt).toLocaleString() : "") + "." : "Reading the " + (set.engine === "sqlserver" ? "SQL Server" : set.engine === "mysql" ? "MySQL" : "PostgreSQL") + " database “" + set.database + "” on " + set.server + " as " + set.user + ".") + (s.lastContact ? " Last heard from Veytriq at " + new Date(s.lastContact).toLocaleTimeString() + "." : "");
+  $("where").textContent = "Veytriq is at " + set.veytriq + ". Connector version " + s.version + ".";
+  $("kept").textContent = s.keptIn;
+  $("list").innerHTML = "";
+  for (const entry of s.recent) {
+    const li = document.createElement("li");
+    li.textContent = new Date(entry.at).toLocaleString() + " · " + entry.what + (entry.outcome === "done" ? "" : " (" + entry.outcome + ")");
+    if (entry.statement) { const code = document.createElement("code"); code.textContent = entry.statement; li.appendChild(code); }
+    $("list").appendChild(li);
+  }
+  if (!s.recent.length) { const li = document.createElement("li"); li.textContent = "Nothing has been read yet."; li.className = "muted"; $("list").appendChild(li); }
+  if (editing && set.place === "file" && !$("path").value) { choose("file"); $("path").value = set.path || ""; }
+  if (editing && set.place !== "file" && !$("database").value) { $("engine").value = set.engine; $("server").value = set.server; $("port").value = set.port ?? ""; $("database").value = set.database; $("user").value = set.user; $("secure").value = set.secure || "trust"; $("windows").checked = Boolean(set.windows); tidy(); }
+}
+const busy = (on) => { for (const id of ["check", "connect", "browse"]) $(id).disabled = on; };
+$("check").onclick = async () => { say(place === "file" ? "" : "Checking…", true); busy(true); poll(300); const { body } = await call("POST", "/check", typed()); busy(false); refresh(); say(body.said || "Something went wrong.", body.ok && !body.canWrite); showFound(body.found); };
+$("browse").onclick = async () => {
+  say("A window for choosing the file has opened on this computer. It may be behind this one.", true); busy(true);
+  const { body } = await call("POST", "/browse"); busy(false);
+  if (body.path) { $("path").value = body.path; say("", true); } else say(body.said || "", false);
+};
+$("connect").onclick = async () => {
+  say(place === "file" ? "" : "Checking the database, then connecting…", true); busy(true); poll(300);
+  const { body } = await call("POST", "/connect", typed()); busy(false);
+  showFound(body.found);
+  if (!body.ok) return say(body.said || "Something went wrong.", false);
+  editing = false; $("password").value = ""; $("code").value = ""; say("", true); refresh();
+};
+$("change").onclick = () => { editing = true; refresh(); };
+$("disconnect").onclick = async () => { if (!confirm("Disconnect? The login, and any working copy of a file, kept on this computer are deleted, and Veytriq can read nothing until you connect again.")) return; await call("POST", "/disconnect"); editing = false; refresh(); };
+$("auto").onchange = async () => { const { body } = await call("POST", "/autostart", { on: $("auto").checked }); $("auto").checked = Boolean(body.autostart); refresh(); };
+const gone = (text) => { document.querySelector("main").innerHTML = ""; const h = document.createElement("h1"); h.textContent = "Veytriq connector"; const p = document.createElement("p"); p.className = "muted"; p.textContent = text; document.querySelector("main").append(h, p); clearTimeout(timer); };
+$("quit").onclick = async () => { if (!confirm("Turn the connector off? Veytriq cannot read anything until it is opened again." + ($("auto").checked ? " It will start by itself again the next time you sign in." : ""))) return; await call("POST", "/quit"); gone("The connector is turned off. Open it again from where you saved it when you want Veytriq to read again."); };
+$("remove").onclick = async () => { if (!confirm("Remove the connector from this computer? Its settings, its records, the working copies of files and its start-up entry are deleted, and Veytriq can read nothing from here.")) return; const { body } = await call("POST", "/remove"); gone(body.said || "The connector was removed."); };
+$("events").onclick = async () => { const { body } = await call("GET", "/events"); $("eventtext").hidden = false; $("eventtools").hidden = false; $("eventtext").textContent = body.text || "Nothing has happened yet."; };
+$("copyevents").onclick = async () => { try { await navigator.clipboard.writeText($("eventtext").textContent); $("copyevents").textContent = "Copied"; } catch { const range = document.createRange(); range.selectNodeContents($("eventtext")); const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); $("copyevents").textContent = "Select and copy it yourself"; } };
+const listsOf = (p) => Object.entries((p && p.lists) || {});
+async function showPolicy() {
+  const { body: p } = await call("GET", "/policy").catch(() => ({ body: {} }));
+  $("policy").hidden = false;
+  const now = p.approved;
+  $("policy-now").textContent = now
+    ? "Approved by " + (now.approvedBy || "someone here") + (now.approvedAt ? " on " + new Date(now.approvedAt).toLocaleString() : "") + ": " + many(listsOf(now).length, "list", "lists") + ", " + many((now.scopes || []).length, "company", "companies") + ", at most " + (now.rowCap || 10000).toLocaleString() + " lines a read" + ((now.withheld || []).length ? ", " + many(now.withheld.length, "detail", "details") + " never leave" : "") + "."
+    : "Nothing has been approved here yet. Until it is, this is a trial connection: use it only with test data.";
+  $("grants-part").hidden = !now;
+  const wait = p.waiting;
+  $("policy-wait").hidden = !wait;
+  if (!wait) return;
+  $("policy-wait-said").textContent = now ? "Veytriq asks to read more than was approved here. Nothing more is read until you approve it." : "Veytriq asks to read these lists. Approve them to start reading real data.";
+  $("policy-more").innerHTML = "";
+  const had = Object.fromEntries(listsOf(now));
+  for (const [name, list] of listsOf(wait)) {
+    const before = new Set((had[name] && had[name].details) || []);
+    const added = list.details.filter((d) => !before.has(d));
+    if (now && had[name] && !added.length) continue;
+    const li = document.createElement("li");
+    li.textContent = name + ": " + (added.length ? added.join(", ") : "counted only");
+    $("policy-more").appendChild(li);
+  }
+  if (now && (wait.rowCap || 0) > (now.rowCap || 0)) { const li = document.createElement("li"); li.textContent = "Up to " + wait.rowCap.toLocaleString() + " lines a read"; $("policy-more").appendChild(li); }
+  const known = new Set((now && now.scopes || []).map((s) => s.scopeValue));
+  const companies = (wait.scopes || []).filter((s) => !known.has(s.scopeValue)).length;
+  if (companies) { const li = document.createElement("li"); li.textContent = many(companies, "further company", "further companies"); $("policy-more").appendChild(li); }
+}
+async function showLimits() {
+  const { body } = await call("GET", "/limits").catch(() => ({ body: {} }));
+  $("limits").hidden = false;
+  $("atonce").value = String(body.atOnce || 2);
+  $("quietfrom").value = (body.limits && body.limits.quietFrom) || "";
+  $("quietto").value = (body.limits && body.limits.quietTo) || "";
+}
+async function showLeaves() {
+  if (document.activeElement && $("leaves").contains(document.activeElement)) return; // not while someone is typing
+  const { body } = await call("GET", "/disclosure").catch(() => ({ body: {} }));
+  const d = body.disclosure || {};
+  $("leaves").hidden = false;
+  $("keepentries").checked = !!d.keepEntries;
+  $("mingroup").value = String(d.minGroup || 0);
+  $("personal").value = (d.personal || []).join("\n");
+  const idx = body.index || {};
+  $("index-said").textContent = idx.built ? many(idx.values || 0, "value", "values") + " indexed." : "Nothing is indexed yet.";
+}
+$("saveleaves").onclick = async () => {
+  const personal = $("personal").value.split(/\n/).map((x) => x.trim()).filter(Boolean);
+  const { body } = await call("POST", "/disclosure", { keepEntries: $("keepentries").checked, minGroup: Number($("mingroup").value), personal });
+  $("leaves-said").textContent = body.said || "";
+  $("leaves-said").className = "said " + (body.ok ? "ok" : "bad");
+};
+$("buildindex").onclick = async () => {
+  $("leaves-said").textContent = "Reading…";
+  const { body } = await call("POST", "/disclosure/index", {});
+  $("leaves-said").textContent = body.said || "";
+  $("leaves-said").className = "said " + (body.ok ? "ok" : "bad");
+  if (document.activeElement) document.activeElement.blur();
+  showLeaves();
+};
+$("savelimits").onclick = async () => {
+  const { body } = await call("POST", "/limits", { atOnce: Number($("atonce").value), quietFrom: $("quietfrom").value, quietTo: $("quietto").value });
+  $("limits-said").textContent = body.said || "";
+  $("limits-said").className = "said " + (body.ok ? "ok" : "bad");
+};
+$("grants").onclick = async () => {
+  const { body } = await call("GET", "/grants");
+  $("grantstext").hidden = false;
+  $("grantstext").textContent = body.ok ? body.script : body.said;
+  $("copygrants").hidden = !body.ok;
+};
+$("copygrants").onclick = async () => { try { await navigator.clipboard.writeText($("grantstext").textContent); $("copygrants").textContent = "Copied"; } catch { $("copygrants").textContent = "Select and copy it yourself"; } };
+$("policy-approve").onclick = async () => {
+  const { body } = await call("POST", "/policy/approve", { by: $("policy-by").value });
+  $("policy-said").textContent = body.said || "";
+  $("policy-said").className = "said " + (body.ok ? "ok" : "bad");
+  showPolicy();
+};
+function tidy() {
+  $("windowsOnly").hidden = !(onWindows && $("engine").value === "sqlserver");
+  const typedLogin = !($("windows").checked && !$("windowsOnly").hidden);
+  $("user").disabled = !typedLogin; $("password").disabled = !typedLogin;
+}
+$("engine").onchange = tidy; $("windows").onchange = tidy;
+let onWindows = false;
+call("GET", "/state").then(({ body }) => { onWindows = Boolean(body.onWindows); tidy(); });
+refresh();
+</script>
+</body>
+</html>

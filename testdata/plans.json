@@ -1,0 +1,868 @@
+{
+ "policy": {
+  "version": 1,
+  "scopes": [
+   {
+    "level": "B",
+    "setting": "app.org_id",
+    "scopeValue": "org-a"
+   },
+   {
+    "level": "B",
+    "setting": "app.org_id",
+    "scopeValue": "org-b"
+   }
+  ],
+  "lists": {
+   "cv.invoice": {
+    "details": [
+     "due_on",
+     "id",
+     "issued_on",
+     "org_id",
+     "person_id",
+     "status",
+     "total"
+    ]
+   },
+   "cv.invoice_line": {
+    "details": [
+     "amount",
+     "id",
+     "invoice_id",
+     "quantity",
+     "service_code",
+     "visit_id"
+    ]
+   },
+   "cv.organisation": {
+    "details": [
+     "id",
+     "name",
+     "plan"
+    ]
+   },
+   "cv.payment": {
+    "details": [
+     "amount",
+     "id",
+     "invoice_id",
+     "method",
+     "org_id",
+     "received_on"
+    ]
+   },
+   "cv.person": {
+    "details": [
+     "birth_date",
+     "city",
+     "email",
+     "family_name",
+     "given_name",
+     "id",
+     "national_id",
+     "org_id",
+     "phone",
+     "postcode",
+     "registered_on",
+     "status",
+     "x_referral_source"
+    ]
+   },
+   "cv.service_type": {
+    "details": [
+     "category",
+     "code",
+     "default_minutes",
+     "name",
+     "rate"
+    ],
+    "shared": true
+   },
+   "cv.site": {
+    "details": [
+     "city",
+     "id",
+     "name",
+     "org_id",
+     "postcode",
+     "region"
+    ]
+   },
+   "cv.staff_member": {
+    "details": [
+     "active",
+     "email",
+     "family_name",
+     "given_name",
+     "hired_on",
+     "id",
+     "org_id",
+     "phone",
+     "role"
+    ]
+   },
+   "cv.visit": {
+    "details": [
+     "ended_at",
+     "id",
+     "org_id",
+     "person_id",
+     "scheduled_at",
+     "service_code",
+     "site_id",
+     "staff_id",
+     "started_at",
+     "status",
+     "x_priority"
+    ]
+   },
+   "cv.visit_note": {
+    "details": [
+     "created_at",
+     "id",
+     "visit_id"
+    ]
+   }
+  },
+  "rowCap": 1001
+ },
+ "hash": "5492f37d74cbd4380916d24deb062bde783274dd8191aa598d14db5c0b739314",
+ "plans": [
+  {
+   "engine": "postgresql",
+   "text": "select count(*), count(*) from \"cv\".\"visit\" as t0 where t0.\"org_id\" = $1 limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select t0.\"staff_id\", count(*), count(*) from \"cv\".\"visit\" as t0 where t0.\"org_id\" = $1 group by t0.\"staff_id\" limit 51",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.staff_id"
+   ],
+   "outputs": [
+    {
+     "name": "staff_id",
+     "kind": "dimension"
+    },
+    {
+     "name": "visits",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select t0.\"name\", count(*), count(*) from \"cv\".\"site\" as t0 where t0.\"org_id\" = $1 group by t0.\"name\" limit 51",
+   "tables": [
+    "cv.site"
+   ],
+   "columns": [
+    "cv.site.name"
+   ],
+   "outputs": [
+    {
+     "name": "name",
+     "kind": "dimension"
+    },
+    {
+     "name": "sites",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select date_trunc('month', case when (((t0.\"scheduled_at\" >= '1899-12-29' and t0.\"scheduled_at\" < '1900-01-03') or (t0.\"scheduled_at\" >= '1752-12-31' and t0.\"scheduled_at\" < '1753-01-03') or t0.\"scheduled_at\" < '0001-01-03') or t0.\"scheduled_at\" >= '9999-01-01') then null else t0.\"scheduled_at\" end)::date, count(*), count(*) from \"cv\".\"visit\" as t0 where t0.\"org_id\" = $1 group by date_trunc('month', case when (((t0.\"scheduled_at\" >= '1899-12-29' and t0.\"scheduled_at\" < '1900-01-03') or (t0.\"scheduled_at\" >= '1752-12-31' and t0.\"scheduled_at\" < '1753-01-03') or t0.\"scheduled_at\" < '0001-01-03') or t0.\"scheduled_at\" >= '9999-01-01') then null else t0.\"scheduled_at\" end)::date limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "scheduled_at_month",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select extract(isodow from case when (((t0.\"scheduled_at\" >= '1899-12-29' and t0.\"scheduled_at\" < '1900-01-03') or (t0.\"scheduled_at\" >= '1752-12-31' and t0.\"scheduled_at\" < '1753-01-03') or t0.\"scheduled_at\" < '0001-01-03') or t0.\"scheduled_at\" >= '9999-01-01') then null else t0.\"scheduled_at\" end)::int, count(*), count(*) from \"cv\".\"visit\" as t0 where t0.\"org_id\" = $1 group by extract(isodow from case when (((t0.\"scheduled_at\" >= '1899-12-29' and t0.\"scheduled_at\" < '1900-01-03') or (t0.\"scheduled_at\" >= '1752-12-31' and t0.\"scheduled_at\" < '1753-01-03') or t0.\"scheduled_at\" < '0001-01-03') or t0.\"scheduled_at\" >= '9999-01-01') then null else t0.\"scheduled_at\" end)::int limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "scheduled_at_weekday",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select extract(hour from case when (((t0.\"scheduled_at\" >= '1899-12-29' and t0.\"scheduled_at\" < '1900-01-03') or (t0.\"scheduled_at\" >= '1752-12-31' and t0.\"scheduled_at\" < '1753-01-03') or t0.\"scheduled_at\" < '0001-01-03') or t0.\"scheduled_at\" >= '9999-01-01') then null else t0.\"scheduled_at\" end)::int, count(*), count(*) from \"cv\".\"visit\" as t0 where t0.\"org_id\" = $1 group by extract(hour from case when (((t0.\"scheduled_at\" >= '1899-12-29' and t0.\"scheduled_at\" < '1900-01-03') or (t0.\"scheduled_at\" >= '1752-12-31' and t0.\"scheduled_at\" < '1753-01-03') or t0.\"scheduled_at\" < '0001-01-03') or t0.\"scheduled_at\" >= '9999-01-01') then null else t0.\"scheduled_at\" end)::int limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "scheduled_at_hour",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select count(*), count(*) from \"cv\".\"visit\" as t0 where t0.\"org_id\" = $1 and case when (((t0.\"ended_at\" >= '1899-12-29' and t0.\"ended_at\" < '1900-01-03') or (t0.\"ended_at\" >= '1752-12-31' and t0.\"ended_at\" < '1753-01-03') or t0.\"ended_at\" < '0001-01-03') or t0.\"ended_at\" >= '9999-01-01') then null else t0.\"ended_at\" end is null limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.ended_at"
+   ],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select count(*), count(*) from \"cv\".\"visit\" as t0 where t0.\"org_id\" = $1 and t0.\"ended_at\" >= $2::timestamptz and t0.\"ended_at\" < $3::timestamptz limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.ended_at"
+   ],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select t0.\"id\", case when (((t0.\"scheduled_at\" >= '1899-12-29' and t0.\"scheduled_at\" < '1900-01-03') or (t0.\"scheduled_at\" >= '1752-12-31' and t0.\"scheduled_at\" < '1753-01-03') or t0.\"scheduled_at\" < '0001-01-03') or t0.\"scheduled_at\" >= '9999-01-01') then null else t0.\"scheduled_at\" end from \"cv\".\"visit\" as t0 where t0.\"org_id\" = $1 order by 2 desc limit 21",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.id",
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "id",
+     "kind": "value"
+    },
+    {
+     "name": "scheduled_at",
+     "kind": "value"
+    }
+   ],
+   "aggregate": false,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select sum(t0.\"amount\"), count(*) from \"cv\".\"invoice_line\" as t0 join \"cv\".\"invoice\" as t1 on t0.\"invoice_id\" = t1.\"id\" and t1.\"org_id\" = $1 limit 1001",
+   "tables": [
+    "cv.invoice",
+    "cv.invoice_line"
+   ],
+   "columns": [
+    "cv.invoice_line.amount"
+   ],
+   "outputs": [
+    {
+     "name": "total",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select count(*), count(*) from \"cv\".\"visit\" as t0 where t0.\"org_id\" = $1 and exists (select 1 from \"cv\".\"invoice_line\" as x0 join \"cv\".\"invoice\" as x1 on x0.\"invoice_id\" = x1.\"id\" and x1.\"org_id\" = $1 where x0.\"visit_id\" = t0.\"id\") limit 1001",
+   "tables": [
+    "cv.invoice",
+    "cv.invoice_line",
+    "cv.visit"
+   ],
+   "columns": [],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "postgresql",
+   "text": "select t1.\"name\", count(*), count(*) from \"cv\".\"visit\" as t0 left join \"cv\".\"site\" as t1 on t0.\"site_id\" = t1.\"id\" and t1.\"org_id\" = $1 where t0.\"org_id\" = $1 group by t1.\"name\" limit 1001",
+   "tables": [
+    "cv.site",
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.site.name"
+   ],
+   "outputs": [
+    {
+     "name": "site.name",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select count(*), count(*) from `cv`.`visit` as t0 where t0.`org_id` = :p1 limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select t0.`staff_id`, count(*), count(*) from `cv`.`visit` as t0 where t0.`org_id` = :p1 group by t0.`staff_id` limit 51",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.staff_id"
+   ],
+   "outputs": [
+    {
+     "name": "staff_id",
+     "kind": "dimension"
+    },
+    {
+     "name": "visits",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select t0.`name`, count(*), count(*) from `cv`.`site` as t0 where t0.`org_id` = :p1 group by t0.`name` limit 51",
+   "tables": [
+    "cv.site"
+   ],
+   "columns": [
+    "cv.site.name"
+   ],
+   "outputs": [
+    {
+     "name": "name",
+     "kind": "dimension"
+    },
+    {
+     "name": "sites",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select date_sub(date(case when (((t0.`scheduled_at` >= '1899-12-29' and t0.`scheduled_at` < '1900-01-03') or (t0.`scheduled_at` >= '1752-12-31' and t0.`scheduled_at` < '1753-01-03') or t0.`scheduled_at` < '0001-01-03') or t0.`scheduled_at` >= '9999-01-01') then null else t0.`scheduled_at` end), interval dayofmonth(case when (((t0.`scheduled_at` >= '1899-12-29' and t0.`scheduled_at` < '1900-01-03') or (t0.`scheduled_at` >= '1752-12-31' and t0.`scheduled_at` < '1753-01-03') or t0.`scheduled_at` < '0001-01-03') or t0.`scheduled_at` >= '9999-01-01') then null else t0.`scheduled_at` end) - 1 day), count(*), count(*) from `cv`.`visit` as t0 where t0.`org_id` = :p1 group by date_sub(date(case when (((t0.`scheduled_at` >= '1899-12-29' and t0.`scheduled_at` < '1900-01-03') or (t0.`scheduled_at` >= '1752-12-31' and t0.`scheduled_at` < '1753-01-03') or t0.`scheduled_at` < '0001-01-03') or t0.`scheduled_at` >= '9999-01-01') then null else t0.`scheduled_at` end), interval dayofmonth(case when (((t0.`scheduled_at` >= '1899-12-29' and t0.`scheduled_at` < '1900-01-03') or (t0.`scheduled_at` >= '1752-12-31' and t0.`scheduled_at` < '1753-01-03') or t0.`scheduled_at` < '0001-01-03') or t0.`scheduled_at` >= '9999-01-01') then null else t0.`scheduled_at` end) - 1 day) limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "scheduled_at_month",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select weekday(case when (((t0.`scheduled_at` >= '1899-12-29' and t0.`scheduled_at` < '1900-01-03') or (t0.`scheduled_at` >= '1752-12-31' and t0.`scheduled_at` < '1753-01-03') or t0.`scheduled_at` < '0001-01-03') or t0.`scheduled_at` >= '9999-01-01') then null else t0.`scheduled_at` end) + 1, count(*), count(*) from `cv`.`visit` as t0 where t0.`org_id` = :p1 group by weekday(case when (((t0.`scheduled_at` >= '1899-12-29' and t0.`scheduled_at` < '1900-01-03') or (t0.`scheduled_at` >= '1752-12-31' and t0.`scheduled_at` < '1753-01-03') or t0.`scheduled_at` < '0001-01-03') or t0.`scheduled_at` >= '9999-01-01') then null else t0.`scheduled_at` end) + 1 limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "scheduled_at_weekday",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select hour(case when (((t0.`scheduled_at` >= '1899-12-29' and t0.`scheduled_at` < '1900-01-03') or (t0.`scheduled_at` >= '1752-12-31' and t0.`scheduled_at` < '1753-01-03') or t0.`scheduled_at` < '0001-01-03') or t0.`scheduled_at` >= '9999-01-01') then null else t0.`scheduled_at` end), count(*), count(*) from `cv`.`visit` as t0 where t0.`org_id` = :p1 group by hour(case when (((t0.`scheduled_at` >= '1899-12-29' and t0.`scheduled_at` < '1900-01-03') or (t0.`scheduled_at` >= '1752-12-31' and t0.`scheduled_at` < '1753-01-03') or t0.`scheduled_at` < '0001-01-03') or t0.`scheduled_at` >= '9999-01-01') then null else t0.`scheduled_at` end) limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "scheduled_at_hour",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select count(*), count(*) from `cv`.`visit` as t0 where t0.`org_id` = :p1 and case when (((t0.`ended_at` >= '1899-12-29' and t0.`ended_at` < '1900-01-03') or (t0.`ended_at` >= '1752-12-31' and t0.`ended_at` < '1753-01-03') or t0.`ended_at` < '0001-01-03') or t0.`ended_at` >= '9999-01-01') then null else t0.`ended_at` end is null limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.ended_at"
+   ],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select count(*), count(*) from `cv`.`visit` as t0 where t0.`org_id` = :p1 and t0.`ended_at` >= cast(:p2 as datetime(6)) and t0.`ended_at` < cast(:p3 as datetime(6)) limit 1001",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.ended_at"
+   ],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select t0.`id`, case when (((t0.`scheduled_at` >= '1899-12-29' and t0.`scheduled_at` < '1900-01-03') or (t0.`scheduled_at` >= '1752-12-31' and t0.`scheduled_at` < '1753-01-03') or t0.`scheduled_at` < '0001-01-03') or t0.`scheduled_at` >= '9999-01-01') then null else t0.`scheduled_at` end from `cv`.`visit` as t0 where t0.`org_id` = :p1 order by 2 desc limit 21",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.id",
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "id",
+     "kind": "value"
+    },
+    {
+     "name": "scheduled_at",
+     "kind": "value"
+    }
+   ],
+   "aggregate": false,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select sum(t0.`amount`), count(*) from `cv`.`invoice_line` as t0 join `cv`.`invoice` as t1 on t0.`invoice_id` = t1.`id` and t1.`org_id` = :p1 limit 1001",
+   "tables": [
+    "cv.invoice",
+    "cv.invoice_line"
+   ],
+   "columns": [
+    "cv.invoice_line.amount"
+   ],
+   "outputs": [
+    {
+     "name": "total",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select count(*), count(*) from `cv`.`visit` as t0 where t0.`org_id` = :p1 and exists (select 1 from `cv`.`invoice_line` as x0 join `cv`.`invoice` as x1 on x0.`invoice_id` = x1.`id` and x1.`org_id` = :p1 where x0.`visit_id` = t0.`id`) limit 1001",
+   "tables": [
+    "cv.invoice",
+    "cv.invoice_line",
+    "cv.visit"
+   ],
+   "columns": [],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "mysql",
+   "text": "select t1.`name`, count(*), count(*) from `cv`.`visit` as t0 left join `cv`.`site` as t1 on t0.`site_id` = t1.`id` and t1.`org_id` = :p1 where t0.`org_id` = :p1 group by t1.`name` limit 1001",
+   "tables": [
+    "cv.site",
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.site.name"
+   ],
+   "outputs": [
+    {
+     "name": "site.name",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (1001) count(*), count(*) from [cv].[visit] as t0 where t0.[org_id] = @p1",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (51) t0.[staff_id], count(*), count(*) from [cv].[visit] as t0 where t0.[org_id] = @p1 group by t0.[staff_id]",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.staff_id"
+   ],
+   "outputs": [
+    {
+     "name": "staff_id",
+     "kind": "dimension"
+    },
+    {
+     "name": "visits",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (51) t0.[name], count(*), count(*) from [cv].[site] as t0 where t0.[org_id] = @p1 group by t0.[name]",
+   "tables": [
+    "cv.site"
+   ],
+   "columns": [
+    "cv.site.name"
+   ],
+   "outputs": [
+    {
+     "name": "name",
+     "kind": "dimension"
+    },
+    {
+     "name": "sites",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (1001) datefromparts(year((case when (((cast(t0.[scheduled_at] as datetime2) >= '1899-12-29' and cast(t0.[scheduled_at] as datetime2) < '1900-01-03') or (cast(t0.[scheduled_at] as datetime2) >= '1752-12-31' and cast(t0.[scheduled_at] as datetime2) < '1753-01-03') or cast(t0.[scheduled_at] as datetime2) < '0001-01-03') or cast(t0.[scheduled_at] as datetime2) >= '9999-01-01') then null else t0.[scheduled_at] end at time zone @p2)), month((case when (((cast(t0.[scheduled_at] as datetime2) >= '1899-12-29' and cast(t0.[scheduled_at] as datetime2) < '1900-01-03') or (cast(t0.[scheduled_at] as datetime2) >= '1752-12-31' and cast(t0.[scheduled_at] as datetime2) < '1753-01-03') or cast(t0.[scheduled_at] as datetime2) < '0001-01-03') or cast(t0.[scheduled_at] as datetime2) >= '9999-01-01') then null else t0.[scheduled_at] end at time zone @p2)), 1), count(*), count(*) from [cv].[visit] as t0 where t0.[org_id] = @p1 group by datefromparts(year((case when (((cast(t0.[scheduled_at] as datetime2) >= '1899-12-29' and cast(t0.[scheduled_at] as datetime2) < '1900-01-03') or (cast(t0.[scheduled_at] as datetime2) >= '1752-12-31' and cast(t0.[scheduled_at] as datetime2) < '1753-01-03') or cast(t0.[scheduled_at] as datetime2) < '0001-01-03') or cast(t0.[scheduled_at] as datetime2) >= '9999-01-01') then null else t0.[scheduled_at] end at time zone @p2)), month((case when (((cast(t0.[scheduled_at] as datetime2) >= '1899-12-29' and cast(t0.[scheduled_at] as datetime2) < '1900-01-03') or (cast(t0.[scheduled_at] as datetime2) >= '1752-12-31' and cast(t0.[scheduled_at] as datetime2) < '1753-01-03') or cast(t0.[scheduled_at] as datetime2) < '0001-01-03') or cast(t0.[scheduled_at] as datetime2) >= '9999-01-01') then null else t0.[scheduled_at] end at time zone @p2)), 1)",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "scheduled_at_month",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (1001) (datediff(day, '19000101', cast((case when (((cast(t0.[scheduled_at] as datetime2) >= '1899-12-29' and cast(t0.[scheduled_at] as datetime2) < '1900-01-03') or (cast(t0.[scheduled_at] as datetime2) >= '1752-12-31' and cast(t0.[scheduled_at] as datetime2) < '1753-01-03') or cast(t0.[scheduled_at] as datetime2) < '0001-01-03') or cast(t0.[scheduled_at] as datetime2) >= '9999-01-01') then null else t0.[scheduled_at] end at time zone @p2) as date)) % 7) + 1, count(*), count(*) from [cv].[visit] as t0 where t0.[org_id] = @p1 group by (datediff(day, '19000101', cast((case when (((cast(t0.[scheduled_at] as datetime2) >= '1899-12-29' and cast(t0.[scheduled_at] as datetime2) < '1900-01-03') or (cast(t0.[scheduled_at] as datetime2) >= '1752-12-31' and cast(t0.[scheduled_at] as datetime2) < '1753-01-03') or cast(t0.[scheduled_at] as datetime2) < '0001-01-03') or cast(t0.[scheduled_at] as datetime2) >= '9999-01-01') then null else t0.[scheduled_at] end at time zone @p2) as date)) % 7) + 1",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "scheduled_at_weekday",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (1001) datepart(hour, (case when (((cast(t0.[scheduled_at] as datetime2) >= '1899-12-29' and cast(t0.[scheduled_at] as datetime2) < '1900-01-03') or (cast(t0.[scheduled_at] as datetime2) >= '1752-12-31' and cast(t0.[scheduled_at] as datetime2) < '1753-01-03') or cast(t0.[scheduled_at] as datetime2) < '0001-01-03') or cast(t0.[scheduled_at] as datetime2) >= '9999-01-01') then null else t0.[scheduled_at] end at time zone @p2)), count(*), count(*) from [cv].[visit] as t0 where t0.[org_id] = @p1 group by datepart(hour, (case when (((cast(t0.[scheduled_at] as datetime2) >= '1899-12-29' and cast(t0.[scheduled_at] as datetime2) < '1900-01-03') or (cast(t0.[scheduled_at] as datetime2) >= '1752-12-31' and cast(t0.[scheduled_at] as datetime2) < '1753-01-03') or cast(t0.[scheduled_at] as datetime2) < '0001-01-03') or cast(t0.[scheduled_at] as datetime2) >= '9999-01-01') then null else t0.[scheduled_at] end at time zone @p2))",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "scheduled_at_hour",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (1001) count(*), count(*) from [cv].[visit] as t0 where t0.[org_id] = @p1 and case when (((cast(t0.[ended_at] as datetime2) >= '1899-12-29' and cast(t0.[ended_at] as datetime2) < '1900-01-03') or (cast(t0.[ended_at] as datetime2) >= '1752-12-31' and cast(t0.[ended_at] as datetime2) < '1753-01-03') or cast(t0.[ended_at] as datetime2) < '0001-01-03') or cast(t0.[ended_at] as datetime2) >= '9999-01-01') then null else t0.[ended_at] end is null",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.ended_at"
+   ],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (1001) count(*), count(*) from [cv].[visit] as t0 where t0.[org_id] = @p1 and cast((t0.[ended_at] at time zone @p2) as datetime2) >= cast(cast(@p3 as datetimeoffset) as datetime2) and cast((t0.[ended_at] at time zone @p2) as datetime2) < cast(cast(@p4 as datetimeoffset) as datetime2)",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.ended_at"
+   ],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (21) t0.[id], case when (((cast(t0.[scheduled_at] as datetime2) >= '1899-12-29' and cast(t0.[scheduled_at] as datetime2) < '1900-01-03') or (cast(t0.[scheduled_at] as datetime2) >= '1752-12-31' and cast(t0.[scheduled_at] as datetime2) < '1753-01-03') or cast(t0.[scheduled_at] as datetime2) < '0001-01-03') or cast(t0.[scheduled_at] as datetime2) >= '9999-01-01') then null else t0.[scheduled_at] end from [cv].[visit] as t0 where t0.[org_id] = @p1 order by 2 desc",
+   "tables": [
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.visit.id",
+    "cv.visit.scheduled_at"
+   ],
+   "outputs": [
+    {
+     "name": "id",
+     "kind": "value"
+    },
+    {
+     "name": "scheduled_at",
+     "kind": "value"
+    }
+   ],
+   "aggregate": false,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (1001) sum(t0.[amount]), count(*) from [cv].[invoice_line] as t0 join [cv].[invoice] as t1 on t0.[invoice_id] = t1.[id] and t1.[org_id] = @p1",
+   "tables": [
+    "cv.invoice",
+    "cv.invoice_line"
+   ],
+   "columns": [
+    "cv.invoice_line.amount"
+   ],
+   "outputs": [
+    {
+     "name": "total",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (1001) count(*), count(*) from [cv].[visit] as t0 where t0.[org_id] = @p1 and exists (select 1 from [cv].[invoice_line] as x0 join [cv].[invoice] as x1 on x0.[invoice_id] = x1.[id] and x1.[org_id] = @p1 where x0.[visit_id] = t0.[id])",
+   "tables": [
+    "cv.invoice",
+    "cv.invoice_line",
+    "cv.visit"
+   ],
+   "columns": [],
+   "outputs": [
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  },
+  {
+   "engine": "sqlserver",
+   "text": "select top (1001) t1.[name], count(*), count(*) from [cv].[visit] as t0 left join [cv].[site] as t1 on t0.[site_id] = t1.[id] and t1.[org_id] = @p1 where t0.[org_id] = @p1 group by t1.[name]",
+   "tables": [
+    "cv.site",
+    "cv.visit"
+   ],
+   "columns": [
+    "cv.site.name"
+   ],
+   "outputs": [
+    {
+     "name": "site.name",
+     "kind": "dimension"
+    },
+    {
+     "name": "n",
+     "kind": "aggregate"
+    }
+   ],
+   "aggregate": true,
+   "scopeParam": 1
+  }
+ ]
+}
