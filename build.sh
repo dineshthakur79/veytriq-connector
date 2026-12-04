@@ -31,6 +31,10 @@
 # Nothing is signed: there are no certificates.
 set -e
 cd "$(dirname "$0")"
+# The same Go for every build, wherever it runs: the same source gives the same bytes only from the same toolchain
+# (checked between a Mac and a Linux machine on 2026-12-04: all six programs the same). It is go.mod's toolchain line,
+# a patch release with no known vulnerability reached by the door (govulncheck, with and without -tags files).
+export GOTOOLCHAIN="$(sed -n 's/^toolchain //p' go.mod)"
 go test ./...
 rm -rf dist && mkdir -p dist
 VERSION=$(sed -n 's/^const version = "\(.*\)"/\1/p' agent.go)

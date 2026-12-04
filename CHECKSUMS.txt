@@ -1,0 +1,9 @@
+# SHA-256 of the six programs of the connector for databases, built from this source with sh reproduce.sh
+# (Go as named on go.mod's toolchain line, -trimpath, no build stamps). reproduce.sh checks its own build against them.
+# Not covered: the Mac .zip (its program carries an ad-hoc mark when built on a Mac) and the connector for files.
+bd90467aaf84603997887fdf0f8d4b069da640499fcf944f0b9f61820bd13498  veytriq-connector-darwin-amd64
+9770f52ee527a2dc790673d557acb2a9168d57d02b35d9bd1614884bd5cf031f  veytriq-connector-darwin-arm64
+6886b1fdc6ac7e3789fe3328d44d823501a39d24478e3c180c56b4126a5a14f7  veytriq-connector-linux-amd64
+7bf44a7bb6d429bdae55d1983e2bd6f601a74982cf00cab6485b7c0f379ef274  veytriq-connector-linux-arm64
+4ce414eb86b70623871e1ef6a3168c01b7c7745c57830d823bcfb80cc2c1d032  veytriq-connector-windows-amd64
+f1fefe62ce0b8f4a0305f45d697bd9644f8be2fc9fcb0230a9f2ebe4c988a88a  veytriq-connector-windows-arm64

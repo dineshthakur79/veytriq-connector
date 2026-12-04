@@ -47,9 +47,23 @@ sh reproduce.sh
 ```
 
 builds each program of the connector for databases twice, the second time from a copy of the source in another folder
-with an empty build cache, and compares the SHA-256 of each. With the same Go version (see `go.mod`), the programs
-come out byte for byte the same, so a published program can be checked against the published source. Not covered:
-the Mac `.zip` (a zip keeps file times, and an ad-hoc mark is added after), and the connector for files.
+with an empty build cache, and compares the SHA-256 of each. Not covered: the Mac `.zip` (a zip keeps file times, and
+an ad-hoc mark is added after), and the connector for files.
+
+The Go version is fixed: `build.sh` and `reproduce.sh` use the one on `go.mod`'s `toolchain` line, which Go fetches
+by itself when it is not installed. With it, the same source gives the same bytes on any machine; built on macOS and
+on Linux x86-64, all six programs came out the same. That version is a patch release with no known vulnerability
+reached by the connector, checked with Go's own scanner:
+
+```sh
+go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+go run golang.org/x/vuln/cmd/govulncheck@latest -tags files ./...
+```
+
+`CHECKSUMS.txt` holds the SHA-256 of the six programs built from this commit; `reproduce.sh` also checks each program
+it builds against it, and fails on one that differs. To check a program you were given, compare its SHA-256 with the
+line of the same name (a `.exe` is the Windows line of that name). The Mac `.zip` is not covered: on a Mac its program is
+given an ad-hoc mark after it is built, which changes its bytes.
 
 ## Tests
 
