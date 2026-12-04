@@ -25,6 +25,8 @@ import (
 type myReader struct {
 	db   *sql.DB
 	conn *sql.Conn
+	// The yes/no details (tinyint(1)) of each list, by lower-case list and detail: read from the catalogue once.
+	yesNo map[string]map[string]bool
 }
 
 var tlsNames int
@@ -76,7 +78,7 @@ func openMySQL(ctx context.Context, s Settings) (Reader, error) {
 		db.Close()
 		return nil, err
 	}
-	return &myReader{db, conn}, nil
+	return &myReader{db: db, conn: conn}, nil
 }
 
 func (r *myReader) Close() {
@@ -212,6 +214,65 @@ func (r *myReader) limited(ctx context.Context, scope Scope, timeoutMs int, work
 	return work(bounded)
 }
 
+// A shape on a map (GEOMETRY and its kinds) is kept in a binary form only MySQL reads; it is not sent at all.
+const shapeSaid = "Refused here: the read brings back a shape on a map, which this connector does not send. Leave that detail out of the read."
+
+var shapeKinds = map[string]bool{"GEOMETRY": true, "POINT": true, "LINESTRING": true, "POLYGON": true, "MULTIPOINT": true, "MULTILINESTRING": true, "MULTIPOLYGON": true, "GEOMETRYCOLLECTION": true}
+
+// yesNoDetails reads, once per connection, which details the catalogue holds as tinyint(1): what the structure
+// reports as yes/no.
+func (r *myReader) yesNoDetails(ctx context.Context) (map[string]map[string]bool, error) {
+	if r.yesNo != nil {
+		return r.yesNo, nil
+	}
+	found := map[string]map[string]bool{}
+	err := r.each(ctx, "select table_schema, table_name, column_name from information_schema.columns where table_schema = database() and lower(column_type) = 'tinyint(1)'", func(rows *sql.Rows) error {
+		var schema, list, detail string
+		if err := rows.Scan(&schema, &list, &detail); err != nil {
+			return err
+		}
+		key := lower(schema + "." + list)
+		if found[key] == nil {
+			found[key] = map[string]bool{}
+		}
+		found[key][lower(detail)] = true
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.yesNo = found
+	return found, nil
+}
+
+// yesNoAt says which of a read's results are yes/no: a whole number of the kind MySQL keeps yes/no in, brought back
+// under the name of a tinyint(1) detail of a list the read names.
+func yesNoAt(lists []string, names, kinds []string, known map[string]map[string]bool) []bool {
+	at := make([]bool, len(names))
+	for i, name := range names {
+		if kinds[i] != "TINYINT" {
+			continue
+		}
+		for _, list := range lists {
+			if known[lower(list)][lower(name)] {
+				at[i] = true
+			}
+		}
+	}
+	return at
+}
+
+// asYesNo hands on 0 and 1 as no and yes. Any other number is handed on as it is, so nothing is lost.
+func asYesNo(value any) any {
+	if n, ok := value.(float64); ok && (n == 0 || n == 1) {
+		return n == 1
+	}
+	if n, ok := value.(int64); ok && (n == 0 || n == 1) {
+		return n == 1
+	}
+	return value
+}
+
 func (r *myReader) RunPlan(ctx context.Context, scope Scope, plan Plan) ([][]any, error) {
 	values := make([]any, len(plan.Params))
 	for i, value := range plan.Params {
@@ -238,6 +299,11 @@ func (r *myReader) RunPlan(ctx context.Context, scope Scope, plan Plan) ([][]any
 	text, ordered := positional(plan.Text, values)
 	out := [][]any{}
 	err := r.limited(ctx, scope, int(plan.TimeoutMs), func(ctx context.Context) error {
+		// Read before the statement: the one connection cannot be asked anything while its lines are coming back.
+		known, err := r.yesNoDetails(ctx)
+		if err != nil {
+			return err
+		}
 		rows, err := r.conn.QueryContext(ctx, text, ordered...)
 		if err != nil {
 			return err
@@ -247,6 +313,18 @@ func (r *myReader) RunPlan(ctx context.Context, scope Scope, plan Plan) ([][]any
 		if err != nil {
 			return err
 		}
+		names, types := make([]string, len(kinds)), make([]string, len(kinds))
+		for i, kind := range kinds {
+			names[i], types[i] = kind.Name(), strings.ToUpper(kind.DatabaseTypeName())
+			if shapeKinds[types[i]] {
+				return refusal{shapeSaid}
+			}
+		}
+		lists := append([]string{}, plan.Tables...)
+		if found, ok := namesIn(plan.Text); ok {
+			lists = append(lists, found.tables...)
+		}
+		yesNo := yesNoAt(lists, names, types, known)
 		for rows.Next() {
 			cells := make([]any, len(kinds))
 			targets := make([]any, len(kinds))
@@ -258,7 +336,10 @@ func (r *myReader) RunPlan(ctx context.Context, scope Scope, plan Plan) ([][]any
 			}
 			line := make([]any, len(cells))
 			for i, cell := range cells {
-				line[i] = myPlain(strings.ToUpper(kinds[i].DatabaseTypeName()), cell)
+				line[i] = myPlain(types[i], cell)
+				if yesNo[i] {
+					line[i] = asYesNo(line[i])
+				}
 			}
 			out = append(out, line)
 			if plan.LocalCap > 0 && len(out) >= plan.LocalCap {

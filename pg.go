@@ -55,8 +55,9 @@ func openPostgres(ctx context.Context, s Settings) (Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Belt and braces: even a login that could change things opens every transaction read-only.
-	if _, err := conn.Exec(ctx, "set default_transaction_read_only = on"); err != nil {
+	// Belt and braces: even a login that could change things opens every transaction read-only. Money is written
+	// the same way whatever the server's own setting ("$1,234.56", "-$1,234.56"), so fromText can read it exactly.
+	if _, err := conn.Exec(ctx, "set default_transaction_read_only = on; set lc_monetary = 'C'"); err != nil {
 		conn.Close(ctx)
 		return nil, err
 	}
@@ -141,7 +142,7 @@ func (r *pgReader) ReadStructure(ctx context.Context) (any, error) {
 	rows, err := r.conn.Query(ctx, `select n.nspname::text, c.relname::text, c.oid::int8
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
        where c.relkind in ('r', 'p', 'v', 'm') and `+userSchema+`
-         and has_schema_privilege(n.oid, 'USAGE') and has_table_privilege(c.oid, 'SELECT')
+         and has_schema_privilege(n.oid, 'USAGE') and has_any_column_privilege(c.oid, 'SELECT')
        order by 1, 2`)
 	if err != nil {
 		return nil, err
@@ -270,13 +271,15 @@ func (r *pgReader) InspectLogin(ctx context.Context) (*LoginFindings, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A list counts as readable when any of its details may be read (a login made by the grants script reads by
+	// detail), and as writable when any detail may be written, whether or not it may also be read.
 	rows, err := r.conn.Query(ctx, `select n.nspname || '.' || c.relname,
-         (has_table_privilege(c.oid, 'INSERT') or has_table_privilege(c.oid, 'UPDATE')
+         (has_any_column_privilege(c.oid, 'INSERT') or has_any_column_privilege(c.oid, 'UPDATE')
            or has_table_privilege(c.oid, 'DELETE') or has_table_privilege(c.oid, 'TRUNCATE')),
-         pg_get_userbyid(c.relowner) = current_user, c.relrowsecurity
+         pg_get_userbyid(c.relowner) = current_user, c.relrowsecurity, has_any_column_privilege(c.oid, 'SELECT')
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
        where c.relkind in ('r', 'p') and `+userSchema+`
-         and has_schema_privilege(n.oid, 'USAGE') and has_table_privilege(c.oid, 'SELECT')
+         and has_schema_privilege(n.oid, 'USAGE')
        order by 1`)
 	if err != nil {
 		return nil, err
@@ -285,17 +288,20 @@ func (r *pgReader) InspectLogin(ctx context.Context) (*LoginFindings, error) {
 	found := &LoginFindings{Superuser: super, BypassRls: bypass, CreateRole: createRole, Replica: replica, ServerVersion: serverVersion, TablesWithoutRowSecurity: []string{}}
 	for rows.Next() {
 		var name string
-		var writable, owned, rls bool
-		if err := rows.Scan(&name, &writable, &owned, &rls); err != nil {
+		var writable, owned, rls, readable bool
+		if err := rows.Scan(&name, &writable, &owned, &rls, &readable); err != nil {
 			return nil, err
 		}
-		found.ReadableTables++
 		if writable {
 			found.WritableTables++
 		}
 		if owned {
 			found.OwnedTables++
 		}
+		if !readable {
+			continue
+		}
+		found.ReadableTables++
 		if !rls {
 			found.TablesWithoutRowSecurity = append(found.TablesWithoutRowSecurity, name)
 		}
@@ -354,11 +360,18 @@ func fromText(oid uint32, raw []byte) any {
 			return n
 		}
 		return text
+	case 790: // money, written as the connection sets it (lc_monetary C): "$1,234.56" or "-$1,234.56"
+		plain := strings.NewReplacer("$", "", ",", "").Replace(text)
+		if n, err := strconv.ParseFloat(plain, 64); err == nil && plain != "" {
+			return n
+		}
+		return text
 	case 1082: // date: the calendar date, no shift
 		return text
-	case 1114: // a moment with no zone: read as this machine's own time, as the product's reader does
+	case 1114: // a moment with no zone: the clock time it holds, unshifted, whatever this machine's own zone (as MySQL
+		// and SQL Server moments with no zone are handed on)
 		for _, layout := range []string{"2006-01-02 15:04:05.999999999", "2006-01-02 15:04:05"} {
-			if t, err := time.ParseInLocation(layout, text, time.Local); err == nil {
+			if t, err := time.ParseInLocation(layout, text, time.UTC); err == nil {
 				return t.UTC().Format("2006-01-02T15:04:05.000Z")
 			}
 		}

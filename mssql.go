@@ -82,6 +82,13 @@ func (r *msReader) Ping(ctx context.Context) error {
 
 func bracket(name string) string { return "[" + strings.ReplaceAll(name, "]", "]]") + "]" }
 
+// msAnyDetail is the condition, for the list o of schema s, that the login holds a permission on the whole list or
+// on any one of its details. SQL Server answers a question about the whole list with no when only details were granted.
+func msAnyDetail(permission string) string {
+	object := "quotename(s.name) + '.' + quotename(o.name)"
+	return "(has_perms_by_name(" + object + ", 'OBJECT', '" + permission + "') = 1 or exists (select 1 from sys.columns dc where dc.object_id = o.object_id and has_perms_by_name(" + object + ", 'OBJECT', '" + permission + "', dc.name, 'COLUMN') = 1))"
+}
+
 func msValueType(name string) string {
 	switch name {
 	case "uniqueidentifier":
@@ -103,17 +110,16 @@ func msValueType(name string) string {
 }
 
 // msPlain turns one value SQL Server sent into what the product expects: a date as its calendar date, a moment
-// written the standard way, whole and decimal numbers as numbers.
+// written the standard way (a moment at midnight stays a moment), whole and decimal numbers as numbers.
 func msPlain(kind string, value any) any {
 	switch v := value.(type) {
 	case nil:
 		return nil
 	case time.Time:
-		iso := v.UTC().Format("2006-01-02T15:04:05.000Z")
-		if strings.HasSuffix(iso, "T00:00:00.000Z") {
-			return iso[:10]
+		if kind == "DATE" {
+			return v.Format("2006-01-02")
 		}
-		return iso
+		return v.UTC().Format("2006-01-02T15:04:05.000Z")
 	case []byte:
 		switch kind {
 		case "DECIMAL", "NUMERIC", "MONEY", "SMALLMONEY":
@@ -312,7 +318,7 @@ func (r *msReader) ReadStructure(ctx context.Context) (any, error) {
 	err := r.query(ctx, `select s.name as [schema], o.name as name, o.object_id as id
            from sys.objects o join sys.schemas s on s.schema_id = o.schema_id
            where o.type in ('U', 'V') and o.is_ms_shipped = 0
-             and has_perms_by_name(quotename(s.name) + '.' + quotename(o.name), 'OBJECT', 'SELECT') = 1
+             and `+msAnyDetail("SELECT")+`
            order by s.name, o.name`, func(rows *sql.Rows) error {
 		var f found
 		if err := rows.Scan(&f.schema, &f.name, &f.id); err != nil {
@@ -468,9 +474,11 @@ func (r *msReader) InspectLogin(ctx context.Context) (*LoginFindings, error) {
 	if !serverVersion.Valid {
 		found.ServerVersion = "unknown"
 	}
+	// A list counts as readable when any of its details may be read (a login made by the grants script reads by
+	// detail), and as writable when any detail may be changed, whether or not it may also be read.
 	err = r.query(ctx, `select s.name + '.' + o.name as name,
                 case when has_perms_by_name(quotename(s.name) + '.' + quotename(o.name), 'OBJECT', 'INSERT') = 1
-                       or has_perms_by_name(quotename(s.name) + '.' + quotename(o.name), 'OBJECT', 'UPDATE') = 1
+                       or `+msAnyDetail("UPDATE")+`
                        or has_perms_by_name(quotename(s.name) + '.' + quotename(o.name), 'OBJECT', 'DELETE') = 1
                      then 1 else 0 end as writable,
                 case when has_perms_by_name(quotename(s.name) + '.' + quotename(o.name), 'OBJECT', 'ALTER') = 1
@@ -478,23 +486,26 @@ func (r *msReader) InspectLogin(ctx context.Context) (*LoginFindings, error) {
                 case when exists (select 1 from sys.security_predicates p
                                   join sys.security_policies sp on sp.object_id = p.object_id
                                   where p.target_object_id = o.object_id and sp.is_enabled = 1)
-                     then 1 else 0 end as rls
+                     then 1 else 0 end as rls,
+                case when `+msAnyDetail("SELECT")+` then 1 else 0 end as readable
          from sys.objects o join sys.schemas s on s.schema_id = o.schema_id
          where o.type = 'U' and o.is_ms_shipped = 0
-           and has_perms_by_name(quotename(s.name) + '.' + quotename(o.name), 'OBJECT', 'SELECT') = 1
          order by 1`, func(rows *sql.Rows) error {
 		var name string
-		var writable, alterable, rls int64
-		if err := rows.Scan(&name, &writable, &alterable, &rls); err != nil {
+		var writable, alterable, rls, readable int64
+		if err := rows.Scan(&name, &writable, &alterable, &rls, &readable); err != nil {
 			return err
 		}
-		found.ReadableTables++
 		if writable == 1 {
 			found.WritableTables++
 		}
 		if alterable == 1 {
 			found.OwnedTables++
 		}
+		if readable != 1 {
+			return nil
+		}
+		found.ReadableTables++
 		if rls != 1 {
 			found.TablesWithoutRowSecurity = append(found.TablesWithoutRowSecurity, name)
 		}

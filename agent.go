@@ -21,7 +21,7 @@ import (
 //   - The database login stays on this machine. It is never sent anywhere.
 //   - It does only the few things on its list, and it reads: anything that is not a single reading statement
 //     is refused here, whatever asked for it.
-const version = "1.0.0"
+const version = "1.0.1"
 
 // Reader is the whole of what Veytriq needs from a database. Each kind of database is one file that does this.
 type Reader interface {

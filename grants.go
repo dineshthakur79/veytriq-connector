@@ -113,6 +113,27 @@ func grantsScript(engine string, p *Policy, login string) (string, error) {
 			for _, s := range list {
 				line("GRANT USAGE ON SCHEMA %s TO %s;", q(s), q(login))
 			}
+			// Where everyone may make lists in a schema (PostgreSQL before 15 did so in public, and databases restored
+			// from such a dump still do), this login can too, and the connector will not read with it. Taking that from
+			// everyone changes every login in the database, so it is the owner's choice, not this script's.
+			// Only plain names go into these comment lines: a name holding a line break could not be left inside one.
+			var plain []string
+			for _, s := range list {
+				if plainName.MatchString(s) {
+					plain = append(plain, s)
+				}
+			}
+			list = plain
+			line("")
+			line("%s If the connector says this login can change things, everyone may make lists in a schema, so this login", comment)
+			line("%s can too. Where this says true, it can:", comment)
+			for _, s := range list {
+				line("%s   SELECT has_schema_privilege('%s', '%s', 'CREATE');", comment, login, strings.ReplaceAll(s, "'", "''"))
+			}
+			line("%s Stopping it takes that right from every login in the database, so it is your choice. To do so, run:", comment)
+			for _, s := range list {
+				line("%s   REVOKE CREATE ON SCHEMA %s FROM PUBLIC;", comment, q(s))
+			}
 		}
 	}
 	if len(p.Withheld) > 0 {
