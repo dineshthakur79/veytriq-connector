@@ -5,8 +5,9 @@ connector decides, on that computer, what it will read and what may leave. This 
 customer, or anyone they ask, can read what it does and check that the program they run was built from it.
 
 It is written in Go and talks to SQL Server, PostgreSQL and MySQL. The connector for files (Access, Excel,
-FoxPro/dBASE, CSV) is the same program built with `-tags files`, with a part that reads files. That part's source is
-not published yet, so only the connector for databases can be built from this source.
+FoxPro/dBASE, CSV) is the same program built with `-tags files`, with a part that reads files: its source is in `files/`
+(TypeScript, run by Node), and `cd files && npm ci` before `sh build.sh` builds both. That part holds the same rules
+on what may leave as the connector's (`files/src/agent/disclosure.ts`, from the same `disclosure.json`).
 
 ## What it enforces on its own
 
@@ -19,7 +20,7 @@ let it read or send more waits until a person approves it on the connector's own
 | The companies it reads for, the lists and details approved, details whose values never leave, and a row cap: from a policy approved on this computer, checked on every read | `policy.go` |
 | A script for the database administrator: a login that can read only what was approved, so the database itself refuses the rest | `grants.go`, `GET /grants` |
 | How many reads run at once, and quiet hours in which heavy work is refused | `limits.go`, `limits.json` |
-| What may leave: every result checked against what it says it holds; entries kept here if the customer chooses; totals over small groups withheld, with any groups that would reveal them; personal values indexed as fingerprints for screening text | `disclosure.go`, `disclosure.json` |
+| What may leave: every result checked against what it says it holds; entries kept here if the customer chooses; totals over small groups withheld, with any groups that would reveal them, and any that set beside one already sent would show fewer entries than the group size; what the system says of itself by class (sizes rounded, years only, code lists and written text only as ticked, secrets written in its code never); personal values indexed as fingerprints for screening text. Inside a private install, beside its own runtime, figures stay exact | `disclosure.go`, `disclosure.json`, `totals-sent.json`; for files, `files/src/agent/disclosure.ts` |
 | One way out (for a private install): an encrypted tunnel to Veytriq's own address and the customer's own approved services only, every sending recorded | `egress.go`, `what-was-sent.jsonl` |
 | Talks to Veytriq only over HTTPS (plain HTTP only on this machine or a private network) | `main.go` |
 

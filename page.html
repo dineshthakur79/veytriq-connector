@@ -15,6 +15,7 @@
   p { margin:0 0 10px; } .muted { color:var(--muted); } .small { font-size:13px; }
   section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-top:16px; }
   label { display:block; font-size:13px; font-weight:600; margin:12px 0 4px; }
+  fieldset { border:0; padding:0; margin:16px 0 0; } legend { font-size:14px; font-weight:600; padding:0; }
   input[type=text], input[type=password], input[type=number], select, textarea { width:100%; padding:9px 11px; font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:8px; }
   textarea { min-height:74px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px; }
   .row { display:flex; gap:12px; flex-wrap:wrap; } .row > div { flex:1 1 180px; }
@@ -154,7 +155,15 @@
     <label><input type="checkbox" id="keepentries"> Entries stay here: only counts and totals may leave</label>
     <label for="mingroup">Leave out totals over fewer entries than</label>
     <select id="mingroup"><option value="0">no limit</option><option value="5">5</option><option value="11">11</option><option value="20">20</option><option value="50">50</option></select>
-    <p class="muted small">Where the rest would show what was left out, more groups are left out with it.</p>
+    <p class="muted small">Where the rest would show what was left out, more groups are left out with it, and a total that would show one left out when set beside one already sent is left out too.</p>
+    <fieldset>
+      <legend>What your system says of itself, for Veytriq to understand it</legend>
+      <label><input type="checkbox" id="sendsizes"> How many entries each list holds, rounded (1,234 is sent as 1,200)</label>
+      <label><input type="checkbox" id="sendranges"> The year each list was last written to</label>
+      <label><input type="checkbox" id="sendcodes"> Its rules and starting values, which can list codes such as statuses</label>
+      <label><input type="checkbox" id="sendnotes"> What is written in it: its notes, and the text of its views and routines</label>
+      <p class="muted small">Each stays here until you tick it. The names of the lists and details you approved always go, so Veytriq can understand them; logins and keys written in your system never leave.</p>
+    </fieldset>
     <label for="personal">Details that hold personal values, one per line (for example cv.client.name)</label>
     <textarea id="personal" rows="3"></textarea>
     <p class="muted small">Their values are kept here as fingerprints, never as written and never sent, so text can be checked for them before it leaves. <span id="index-said"></span></p>
@@ -346,13 +355,17 @@ async function showLeaves() {
   $("leaves").hidden = false;
   $("keepentries").checked = !!d.keepEntries;
   $("mingroup").value = String(d.minGroup || 0);
+  $("sendsizes").checked = !!d.sizes;
+  $("sendranges").checked = !!d.ranges;
+  $("sendcodes").checked = !!d.codes;
+  $("sendnotes").checked = !!d.notes;
   $("personal").value = (d.personal || []).join("\n");
   const idx = body.index || {};
   $("index-said").textContent = idx.built ? many(idx.values || 0, "value", "values") + " indexed." : "Nothing is indexed yet.";
 }
 $("saveleaves").onclick = async () => {
   const personal = $("personal").value.split(/\n/).map((x) => x.trim()).filter(Boolean);
-  const { body } = await call("POST", "/disclosure", { keepEntries: $("keepentries").checked, minGroup: Number($("mingroup").value), personal });
+  const { body } = await call("POST", "/disclosure", { keepEntries: $("keepentries").checked, minGroup: Number($("mingroup").value), personal, sizes: $("sendsizes").checked, ranges: $("sendranges").checked, codes: $("sendcodes").checked, notes: $("sendnotes").checked });
   $("leaves-said").textContent = body.said || "";
   $("leaves-said").className = "said " + (body.ok ? "ok" : "bad");
 };

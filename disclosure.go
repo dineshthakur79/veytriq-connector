@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +33,16 @@ type Disclosure struct {
 	MinGroup int `json:"minGroup,omitempty"`
 	// Details whose values are indexed for screening text, written list.detail ("cv.client.name").
 	Personal []string `json:"personal,omitempty"`
+	// What the system says of itself, by class (34.4). Each stays here until the owner lets it leave here:
+	// C1 sizes (entries per list) leave rounded to two significant figures;
+	Sizes bool `json:"sizes,omitempty"`
+	// C3 ranges (when a list was last written) leave as years only;
+	Ranges bool `json:"ranges,omitempty"`
+	// C4 code lists (the rules and starting values that list codes) leave as written;
+	Codes bool `json:"codes,omitempty"`
+	// C7 what is written in the system (its comments, and the text of its views and routines) leaves as written.
+	// C0 structure leaves for the lists approved here; C8 secrets never leave, whatever is chosen.
+	Notes bool `json:"notes,omitempty"`
 }
 
 func disclosureFile() string    { return filepath.Join(folder(), "disclosure.json") }
@@ -370,4 +382,226 @@ func buildPersonal(ctx context.Context, reader Reader, engine string, d Disclosu
 	personalHeld.Lock()
 	defer personalHeld.Unlock()
 	return personalHeld.values, nil
+}
+
+// The classes of what a system says of itself (34.4): which choice above lets each part leave.
+var selfClass = map[string]string{
+	"comments": "C7", "views": "C7", "routines": "C7",
+	"checks": "C4", "defaults": "C4",
+	"counts":  "C1",
+	"uniques": "C0", "indexes": "C0", "computed": "C0",
+}
+
+func (d Disclosure) lets(class string) bool {
+	switch class {
+	case "C0":
+		return true
+	case "C1":
+		return d.Sizes
+	case "C4":
+		return d.Codes
+	case "C7":
+		return d.Notes
+	}
+	return false
+}
+
+// Secrets written into a system's own code (a password in a routine, a key in a view) never leave (C8).
+var secretWritten = regexp.MustCompile(`(?i)((?:password|passwd|pwd|secret|api[_-]?key|access[_-]?key|token|private[_-]?key)\s*(?:=|:|=>|\bas\b|\bis\b)?\s*)('[^']*'|"[^"]*"|[^\s,;)]+)`)
+
+func withoutSecrets(text string) string {
+	return secretWritten.ReplaceAllString(text, "${1}[kept here]")
+}
+
+// approvedList says whether a list, named as the system names it (no schema), was approved here.
+func approvedList(p *Policy, name string) bool {
+	name = lower(name)
+	for key := range p.Lists {
+		key = lower(key)
+		if key == name || strings.HasSuffix(key, "."+name) {
+			return true
+		}
+	}
+	return false
+}
+
+// discloseSelf keeps of what a system says of itself only what may leave: by class, as chosen here, and once a
+// policy is approved only about the lists it approves. Before any approval (while the owner is still choosing), the
+// structure leaves so a policy can be proposed; the classes hold all the same.
+func discloseSelf(d Disclosure, p *Policy, answer map[string]any) map[string]any {
+	out := map[string]any{}
+	for kind, value := range answer {
+		class, typed := selfClass[kind]
+		items, isList := value.([]map[string]any)
+		if !typed || !isList {
+			out[kind] = value
+			continue
+		}
+		kept := []map[string]any{}
+		withheld := 0
+		for _, item := range items {
+			if !d.lets(class) {
+				withheld++
+				continue
+			}
+			if list, named := item["list"].(string); named && p != nil && !approvedList(p, list) {
+				withheld++
+				continue
+			}
+			if kind == "views" && p != nil && !approvedList(p, fmt.Sprint(item["name"])) {
+				withheld++
+				continue
+			}
+			copied := map[string]any{}
+			for k, v := range item {
+				copied[k] = v
+			}
+			for _, field := range []string{"definition", "text", "rule", "value", "formula"} {
+				if text, ok := copied[field].(string); ok {
+					copied[field] = withoutSecrets(text)
+				}
+			}
+			if kind == "counts" {
+				if n, ok := copied["rows"].(int64); ok {
+					copied["rows"] = int64(twoFigures(float64(n)))
+				}
+				if w, ok := copied["lastWritten"].(string); ok && d.Ranges && len(w) >= 4 {
+					copied["lastWritten"] = w[:4]
+				} else {
+					delete(copied, "lastWritten")
+				}
+			}
+			kept = append(kept, copied)
+		}
+		out[kind] = kept
+		if withheld > 0 {
+			held, _ := out["keptHere"].(map[string]int)
+			if held == nil {
+				held = map[string]int{}
+			}
+			held[kind] = withheld
+			out["keptHere"] = held
+		}
+	}
+	return out
+}
+
+// twoFigures rounds a size to two significant figures (C1, 34.4): 1,234 is 1,200; 87 stays 87.
+func twoFigures(n float64) float64 {
+	if n == 0 {
+		return 0
+	}
+	scale := math.Pow(10, math.Floor(math.Log10(math.Abs(n)))-1)
+	if scale < 1 {
+		return math.Round(n)
+	}
+	return math.Round(n/scale) * scale
+}
+
+// discloseSizes is what leaves of counts asked for (C1): rounded, or only whether there are any.
+func discloseSizes(d Disclosure, counts []float64) []float64 {
+	out := make([]float64, len(counts))
+	for i, n := range counts {
+		switch {
+		case d.Sizes:
+			out[i] = twoFigures(n)
+		case n > 0:
+			out[i] = 1
+		}
+	}
+	return out
+}
+
+// Totals already sent, by where they went (34.4, RES-020): what a total was of, the group, the read that made it
+// (a fingerprint of its text and values) and how many entries it covered. Kept here only, never sent.
+type sentTotal struct {
+	Of   string  `json:"of"`
+	Read string  `json:"read"`
+	Size float64 `json:"size"`
+	At   string  `json:"at"`
+}
+
+const sentTotalsMost = 20000
+
+func totalsFile() string { return filepath.Join(folder(), "totals-sent.json") }
+
+var totalsHeld struct {
+	sync.Mutex
+	loaded bool
+	to     map[string][]sentTotal
+}
+
+// discloseRepeated withholds a group whose total, set beside one already sent to the same place for the same group
+// by a different read, would show fewer entries than the group size: "all" against "all but one". The same read
+// asked again (the same question tomorrow) is not held against itself. It records what it lets go.
+func discloseRepeated(d Disclosure, to string, plan *Plan, rows [][]any, now time.Time) ([][]any, int) {
+	if d.MinGroup <= 0 || !plan.Aggregate || len(rows) == 0 {
+		return rows, 0
+	}
+	names := []string{}
+	dims := []int{}
+	for i, output := range plan.Outputs {
+		names = append(names, output.Kind+":"+output.Name)
+		if output.Kind == "dimension" {
+			dims = append(dims, i)
+		}
+	}
+	tables := append([]string{}, plan.Tables...)
+	sort.Strings(tables)
+	base := strings.Join(tables, ",") + "|" + strings.Join(names, ",")
+	readSum := sha256.Sum256([]byte(fmt.Sprintf("%s|%v", plan.Text, plan.Params)))
+	read := hex.EncodeToString(readSum[:8])
+	totalsHeld.Lock()
+	defer totalsHeld.Unlock()
+	if !totalsHeld.loaded {
+		totalsHeld.to = map[string][]sentTotal{}
+		if raw, err := os.ReadFile(totalsFile()); err == nil {
+			_ = json.Unmarshal(raw, &totalsHeld.to)
+		}
+		totalsHeld.loaded = true
+	}
+	sent := totalsHeld.to[to]
+	kept := make([][]any, 0, len(rows))
+	withheld := 0
+	at := now.UTC().Format("2006-01-02T15:04:05Z")
+	for _, row := range rows {
+		label := make([]string, 0, len(dims))
+		for _, i := range dims {
+			label = append(label, fmt.Sprint(row[i]))
+		}
+		ofSum := sha256.Sum256([]byte(base + "|" + strings.Join(label, "\x1f")))
+		of := hex.EncodeToString(ofSum[:12])
+		size := -1.0
+		switch v := row[len(row)-1].(type) {
+		case float64:
+			size = v
+		case int64:
+			size = float64(v)
+		case int:
+			size = float64(v)
+		}
+		refused := false
+		for _, before := range sent {
+			if before.Of == of && before.Read != read {
+				if gap := math.Abs(before.Size - size); gap > 0 && gap < float64(d.MinGroup) {
+					refused = true
+					break
+				}
+			}
+		}
+		if refused {
+			withheld++
+			continue
+		}
+		kept = append(kept, row)
+		sent = append(sent, sentTotal{Of: of, Read: read, Size: size, At: at})
+	}
+	if len(sent) > sentTotalsMost {
+		sent = sent[len(sent)-sentTotalsMost:]
+	}
+	totalsHeld.to[to] = sent
+	if raw, err := json.Marshal(totalsHeld.to); err == nil && os.MkdirAll(folder(), 0o700) == nil {
+		_ = os.WriteFile(totalsFile(), raw, 0o600)
+	}
+	return kept, withheld
 }

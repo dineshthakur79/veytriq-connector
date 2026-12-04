@@ -33,6 +33,9 @@ type SentEntry struct {
 	BytesOut int64  `json:"bytesOut"`
 	BytesIn  int64  `json:"bytesIn"`
 	Ms       int64  `json:"ms"`
+	// For the planning link (link.go): the hash of exactly what was sent, and how many code lists were taken out.
+	Hash       string `json:"hash,omitempty"`
+	CodesTaken int    `json:"codesTaken,omitempty"`
 }
 
 func sentFile() string { return filepath.Join(folder(), "what-was-sent.jsonl") }
@@ -169,10 +172,8 @@ func startEgress() {
 	}
 	handler := egressHandler(
 		func() string {
-			if s := load(); s != nil {
-				return s.URL
-			}
-			return ""
+			url, _ := cloudTarget()
+			return url
 		},
 		approvedPolicy,
 		recordSent,

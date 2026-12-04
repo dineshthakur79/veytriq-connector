@@ -1,0 +1,23 @@
+{
+  "name": "veytriq-connector-files",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "The part of the Veytriq connector that reads Access, Excel, FoxPro and CSV files, packed into the connector built with -tags files",
+  "scripts": { "build": "sh build.sh", "typecheck": "tsc --noEmit" },
+  "dependencies": {
+    "@electric-sql/pglite": "0.3.15",
+    "mdb-reader": "3.2.2",
+    "mssql": "12.8.0",
+    "mysql2": "3.24.6",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/pg": "8.23.1",
+    "@types/mssql": "12.3.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

@@ -34,14 +34,18 @@ cd "$(dirname "$0")"
 go test ./...
 rm -rf dist && mkdir -p dist
 VERSION=$(sed -n 's/^const version = "\(.*\)"/\1/p' agent.go)
-# Outside Veytriq's own repository there is no files part to pack: build the connector for databases alone.
-if [ "$FILES" != no ] && [ "$SKIP_PACK" != yes ] && [ ! -f ../agent/pack.sh ]; then
-  echo "The part that reads files is not here: building the connector for databases only."
+# The part that reads files is packed from its source: files/ in the published source (after `npm ci` there), or
+# Veytriq's own repository. With neither, the connector for databases is built alone.
+PACK=""
+[ -f files/build.sh ] && [ -d files/node_modules ] && PACK=files/build.sh
+[ -z "$PACK" ] && [ -f ../agent/pack.sh ] && PACK=../agent/pack.sh
+if [ "$FILES" != no ] && [ "$SKIP_PACK" != yes ] && [ -z "$PACK" ]; then
+  echo "The part that reads files is not ready here (in files/, run npm ci first): building the connector for databases only."
   FILES=no
 fi
 if [ "$FILES" != no ]; then
   # SKIP_PACK=yes when payload/files.zip was made already.
-  [ "$SKIP_PACK" = yes ] || sh ../agent/pack.sh
+  [ "$SKIP_PACK" = yes ] || sh "$PACK"
   go test -tags files ./...
 fi
 

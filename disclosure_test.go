@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -204,5 +205,97 @@ func TestThePersonalIndexIsReadHereUnderEachCompany(t *testing.T) {
 	}
 	if screen("visits at quayside care") != 1 || screen("mill lane clinic") != 1 {
 		t.Fatal("the values read were not indexed")
+	}
+}
+
+func TestWhatASystemSaysOfItselfLeavesByClass(t *testing.T) {
+	answer := map[string]any{
+		"unreadable": []string{},
+		"comments":   []map[string]any{{"list": "client", "text": "Clients we bill"}, {"list": "payroll", "text": "Salaries"}},
+		"views":      []map[string]any{{"name": "client", "definition": "select * from client where password = 'hunter2'"}},
+		"routines":   []map[string]any{{"name": "connect", "kind": "function", "definition": "conn := 'host=db password=s3cret'; api_key: abc123"}},
+		"checks":     []map[string]any{{"list": "client", "rule": "status in ('A','B')"}},
+		"defaults":   []map[string]any{{"list": "client", "detail": "status", "value": "'A'"}},
+		"counts":     []map[string]any{{"list": "client", "rows": int64(1234), "lastWritten": "2026-11-30"}, {"list": "payroll", "rows": int64(87)}},
+		"indexes":    []map[string]any{{"list": "client", "details": []string{"name"}, "unique": false}, {"list": "payroll", "details": []string{"pay"}}},
+	}
+	policy := &Policy{Lists: map[string]PolicyList{"cv.client": {Details: []string{"name", "status"}}}}
+	// Nothing chosen: only structure of approved lists leaves.
+	got := discloseSelf(Disclosure{}, policy, answer)
+	for _, kind := range []string{"comments", "views", "routines", "checks", "defaults", "counts"} {
+		if n := len(got[kind].([]map[string]any)); n != 0 {
+			t.Errorf("%s left with nothing chosen: %d", kind, n)
+		}
+	}
+	if idx := got["indexes"].([]map[string]any); len(idx) != 1 || idx[0]["list"] != "client" {
+		t.Errorf("structure of a list not approved left, or of one approved did not: %v", idx)
+	}
+	if held := got["keptHere"].(map[string]int); held["counts"] != 2 || held["indexes"] != 1 {
+		t.Errorf("what was kept here was not said: %v", held)
+	}
+	// Everything chosen: sizes rounded, the year only, secrets never, lists not approved still not at all.
+	got = discloseSelf(Disclosure{Sizes: true, Ranges: true, Codes: true, Notes: true}, policy, answer)
+	counts := got["counts"].([]map[string]any)
+	if len(counts) != 1 || counts[0]["rows"] != int64(1200) || counts[0]["lastWritten"] != "2026" {
+		t.Errorf("sizes and ranges did not leave as their classes say: %v", counts)
+	}
+	if text := got["views"].([]map[string]any)[0]["definition"].(string); strings.Contains(text, "hunter2") {
+		t.Errorf("a secret written in a view left: %s", text)
+	}
+	if text := got["routines"].([]map[string]any)[0]["definition"].(string); strings.Contains(text, "s3cret") || strings.Contains(text, "abc123") || !strings.Contains(text, "[kept here]") {
+		t.Errorf("a secret written in a routine left: %s", text)
+	}
+	if c := got["comments"].([]map[string]any); len(c) != 1 || c[0]["text"] != "Clients we bill" {
+		t.Errorf("notes of a list not approved left, or of one approved did not: %v", c)
+	}
+	// Ranges not chosen: the date does not leave at all.
+	if c := discloseSelf(Disclosure{Sizes: true}, policy, answer)["counts"].([]map[string]any); c[0]["lastWritten"] != nil {
+		t.Errorf("a date left with ranges kept here: %v", c)
+	}
+	// Sizes asked for one by one: rounded, or only whether there are any.
+	if got := discloseSizes(Disclosure{Sizes: true}, []float64{0, 7, 87, 1234, 98765}); fmt.Sprint(got) != "[0 7 87 1200 99000]" {
+		t.Errorf("sizes rounded as %v", got)
+	}
+	if got := discloseSizes(Disclosure{}, []float64{0, 7, 1234}); fmt.Sprint(got) != "[0 1 1]" {
+		t.Errorf("sizes kept here left as %v", got)
+	}
+}
+
+func TestAskingTwiceDoesNotRevealAWithheldGroup(t *testing.T) {
+	t.Setenv("VEYTRIQ_CONNECTOR_HOME", t.TempDir())
+	totalsHeld.loaded = false
+	d := Disclosure{MinGroup: 11}
+	all := Plan{Text: "select sum(amount), count(*) from invoice", Tables: []string{"invoice"}, Aggregate: true, Outputs: []PlanOutput{{Name: "amount", Kind: "aggregate"}}}
+	butOne := all
+	butOne.Text = "select sum(amount), count(*) from invoice where id <> $1"
+	butOne.Params = []any{"inv-42"}
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	if kept, withheld := discloseRepeated(d, "https://cloud", &all, [][]any{{91000.0, 120.0}}, now); withheld != 0 || len(kept) != 1 {
+		t.Fatal("the first total was withheld")
+	}
+	// All but one entry, beside all: the difference is one entry's amount. Refused.
+	if kept, withheld := discloseRepeated(d, "https://cloud", &butOne, [][]any{{90200.0, 119.0}}, now); withheld != 1 || len(kept) != 0 {
+		t.Fatalf("all but one was let out beside all: %v", kept)
+	}
+	// The same question asked again is not held against itself; a difference of the group size or more is fine.
+	if _, withheld := discloseRepeated(d, "https://cloud", &all, [][]any{{91500.0, 121.0}}, now); withheld != 0 {
+		t.Error("the same read asked again was withheld")
+	}
+	far := all
+	far.Text = "select sum(amount), count(*) from invoice where year = 2025"
+	if _, withheld := discloseRepeated(d, "https://cloud", &far, [][]any{{40000.0, 60.0}}, now); withheld != 0 {
+		t.Error("a total far from any sent was withheld")
+	}
+	// Remembered across a restart, and per destination: another place has had nothing.
+	totalsHeld.loaded = false
+	if _, withheld := discloseRepeated(d, "https://cloud", &butOne, [][]any{{90200.0, 119.0}}, now); withheld != 1 {
+		t.Error("what was sent was forgotten after a restart")
+	}
+	if _, withheld := discloseRepeated(d, "https://elsewhere", &butOne, [][]any{{90200.0, 119.0}}, now); withheld != 0 {
+		t.Error("a total sent to one place was held against another")
+	}
+	// With no group size, as before, nothing is held back or remembered.
+	if _, withheld := discloseRepeated(Disclosure{}, "https://cloud", &butOne, [][]any{{1.0, 1.0}}, now); withheld != 0 {
+		t.Error("withheld with no group size")
 	}
 }

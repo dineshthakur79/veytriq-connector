@@ -214,10 +214,14 @@ func start(s Settings) {
 	state.said = ""
 	state.Unlock()
 	go func() {
+		cloudURL, _ := cloudTarget()
 		runAgent(ctx, AgentOptions{
 			URL:    s.URL,
 			Key:    s.Key,
 			Engine: s.Engine,
+			// In a private install this loop answers the install's own runtime beside it, where figures are exact;
+			// Veytriq's cloud, pinned apart, is answered by the second loop below, held to the classes (34.4).
+			Inside: os.Getenv("VEYTRIQ_CLOUD_URL") != "" && cloudURL != s.URL,
 			// How many reads run at once, as set on this computer (limits.go).
 			Lanes: currentLimits().atOnce(),
 			Open:  func(ctx context.Context) (Reader, error) { return open(ctx, s) },
@@ -255,6 +259,43 @@ func start(s Settings) {
 		}
 		state.Unlock()
 	}()
+	// In a private install this door answers its own runtime (above), and also Veytriq's cloud, which understands the
+	// company's system through it under the same policy approved here (spec 34.9). Every read of either is recorded.
+	if cloudURL, cloudKey := cloudTarget(); os.Getenv("VEYTRIQ_CLOUD_URL") != "" && cloudURL != s.URL && cloudKey != "" {
+		go runAgent(ctx, AgentOptions{
+			URL:    cloudURL,
+			Key:    cloudKey,
+			Engine: s.Engine,
+			Lanes:  1,
+			Open:   func(ctx context.Context) (Reader, error) { return open(ctx, s) },
+			Log:    func(line string) { note("Veytriq's cloud: " + line) },
+			Record: func(entry ReadEntry) {
+				_ = os.MkdirAll(folder(), 0o700)
+				if file, err := os.OpenFile(logFile(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					line, _ := json.Marshal(entry)
+					_, _ = file.Write(append(line, '\n'))
+					file.Close()
+				}
+			},
+		})
+	}
+}
+
+// cloudTarget is where Veytriq's cloud is, and this door's key there. In a private install the door's own settings
+// point at its runtime, so the cloud is pinned apart: VEYTRIQ_CLOUD_URL, and the key in the file VEYTRIQ_CLOUD_KEY_FILE
+// names. Otherwise (Cloud, connected) the cloud is where the settings point.
+func cloudTarget() (string, string) {
+	if pinned := os.Getenv("VEYTRIQ_CLOUD_URL"); pinned != "" {
+		raw, err := os.ReadFile(os.Getenv("VEYTRIQ_CLOUD_KEY_FILE"))
+		if err != nil {
+			return pinned, ""
+		}
+		return pinned, strings.TrimSpace(string(raw))
+	}
+	if s := load(); s != nil {
+		return s.URL, s.Key
+	}
+	return "", ""
 }
 
 func inWords(entry ReadEntry) string {
@@ -730,6 +771,19 @@ func serve(port int) (string, error) {
 				return
 			}
 			reply(w, http.StatusOK, map[string]any{"ok": true, "values": n, "said": fmt.Sprintf("%d values are indexed on this computer. None of them is sent.", n)})
+		case r.Method == http.MethodGet && r.URL.Path == "/link":
+			// What the planning link may send from here (link.go): off unless the owner allows it on this computer.
+			reply(w, http.StatusOK, map[string]any{"link": currentLinkPolicy()})
+		case r.Method == http.MethodPost && r.URL.Path == "/link":
+			in := body(r)
+			var p LinkPolicy
+			p.Totals, _ = in["totals"].(bool)
+			p.Codes, _ = in["codes"].(bool)
+			if said := setLinkPolicy(p); said != "" {
+				reply(w, http.StatusBadRequest, map[string]any{"ok": false, "said": said})
+				return
+			}
+			reply(w, http.StatusOK, map[string]any{"ok": true, "said": "Kept. Veytriq cannot change this."})
 		case r.Method == http.MethodPost && r.URL.Path == "/screen":
 			// For what runs beside the door (spec 34.5): whether a text holds a personal value. The values are not said.
 			text, _ := body(r)["text"].(string)
@@ -784,6 +838,20 @@ func serve(port int) (string, error) {
 		}
 	})
 
+	// Inside a container (a private install's Compose file) the page listens on the container's private address,
+	// published on the server's own loopback only; it still answers only requests addressed to 127.0.0.1 or localhost.
+	if listen := os.Getenv("VEYTRIQ_PAGE_LISTEN"); listen != "" {
+		host, _, err := net.SplitHostPort(listen)
+		if err != nil || !privateHost(host) {
+			return "", fmt.Errorf("%s is not an address of this machine or its private network", listen)
+		}
+		listener, err := net.Listen("tcp", listen)
+		if err != nil {
+			return "", err
+		}
+		go func() { _ = http.Serve(listener, handler) }()
+		return "http://127.0.0.1:" + strconv.Itoa(port) + "/", nil
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
 		// The usual port is taken: any free one will do, since the page is opened for the person.
@@ -844,6 +912,7 @@ func main() {
 	}
 	// The way out for a private install, where it is asked for (egress.go).
 	startEgress()
+	startLink()
 	address, err := serve(47600)
 	if err != nil {
 		fmt.Println("The connector could not open its page on this machine:", err)

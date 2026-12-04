@@ -91,6 +91,9 @@ type ProbeAsk struct {
 }
 
 // What a list or detail may be called for it to be reported at all: a plain name, as the product itself requires.
+// jobProtocol is the version of the calls a door makes for its work (jobs:claim, jobs/:id/result).
+const jobProtocol = "1"
+
 var plainName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
 
 var (
@@ -124,6 +127,11 @@ type job struct {
 	ID     string          `json:"id"`
 	Method string          `json:"method"`
 	Args   json.RawMessage `json:"args"`
+	// inside is set here, never by what is sent: the job is for the private install's own runtime, beside this door,
+	// where figures stay exact (spec 34.4). Anything else is outside, and what leaves is held to the classes.
+	inside bool
+	// to is where the answer goes, for the record of totals already sent there.
+	to string
 }
 
 type refusal struct{ said string }
@@ -141,6 +149,8 @@ type AgentOptions struct {
 	OnContact func()
 	Record    func(entry ReadEntry)
 	Client    *http.Client
+	// Inside: this loop answers the private install's own runtime, not anything outside (spec 34.4, 34.5).
+	Inside bool
 }
 
 // writableSaid is what the connector says, here and to Veytriq, when its login can change data.
@@ -187,7 +197,16 @@ func carryOut(ctx context.Context, reader Reader, j job) (any, error) {
 			Schemas []string `json:"schemas"`
 		}
 		_ = json.Unmarshal(j.Args, &args)
-		return reader.ReadSelf(ctx, args.Schemas)
+		self, err := reader.ReadSelf(ctx, args.Schemas)
+		if err != nil || j.inside {
+			return self, err
+		}
+		// What the system says of itself leaves by class (disclosure.go): sizes, code lists, ranges and what is
+		// written in it only as the owner chose here; secrets never; lists not approved here not at all.
+		if answer, ok := self.(map[string]any); ok {
+			return discloseSelf(currentDisclosure(), approvedPolicy(), answer), nil
+		}
+		return self, nil
 	case "runPlan":
 		var args struct {
 			Scope Scope `json:"scope"`
@@ -213,7 +232,19 @@ func carryOut(ctx context.Context, reader Reader, j job) (any, error) {
 			return nil, err
 		}
 		// Checked against its contract and what may leave this computer, before it is sent (disclosure.go).
-		kept, withheld, refusedOut := disclose(currentDisclosure(), &args.Plan, rows)
+		d := currentDisclosure()
+		if j.inside {
+			// Inside, figures are exact (34.4): only the contract is checked, and nothing is withheld.
+			d = Disclosure{}
+		}
+		kept, withheld, refusedOut := disclose(d, &args.Plan, rows)
+		if refusedOut == "" && !j.inside {
+			// Asking twice does not reveal a withheld group: a total that differs from one already sent there by
+			// fewer than the group size is withheld too (34.4, RES-020).
+			var again int
+			kept, again = discloseRepeated(d, j.to, &args.Plan, kept, time.Now())
+			withheld += again
+		}
 		if refusedOut != "" {
 			recordSent(SentEntry{At: time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), To: "Veytriq", Name: "Veytriq", Outcome: refusedOut})
 			return nil, refusal{refusedOut}
@@ -249,7 +280,13 @@ func carryOut(ctx context.Context, reader Reader, j job) (any, error) {
 		if refused != "" {
 			return nil, refusal{refused}
 		}
-		return reader.Probe(ctx, scope, int(args.TimeoutMs), args.Probes)
+		counts, err := reader.Probe(ctx, scope, int(args.TimeoutMs), args.Probes)
+		if err != nil || j.inside {
+			return counts, err
+		}
+		// Sizes are class C1: rounded to two significant figures if the owner lets sizes leave, else only whether
+		// there are any (34.4).
+		return discloseSizes(currentDisclosure(), counts), nil
 	case "proposePolicy":
 		var next Policy
 		if err := json.Unmarshal(j.Args, &next); err != nil {
@@ -293,6 +330,9 @@ func runAgent(ctx context.Context, o AgentOptions) int {
 		}
 		request.Header.Set("authorization", "Bearer "+o.Key)
 		request.Header.Set("content-type", "application/json")
+		// The version of the job protocol this door speaks, on every call: a runtime or cloud that does not serve it
+		// says so plainly, instead of misreading it.
+		request.Header.Set("x-veytriq-protocol", jobProtocol)
 		return client.Do(request)
 	}
 
@@ -386,6 +426,7 @@ func runAgent(ctx context.Context, o AgentOptions) int {
 							readers[lane], failure = o.Open(ctx)
 						}
 						if failure == nil {
+							j.inside, j.to = o.Inside, base
 							result, failure = carryOut(ctx, readers[lane], j)
 						}
 					}
