@@ -21,7 +21,7 @@ import (
 //   - The database login stays on this machine. It is never sent anywhere.
 //   - It does only the few things on its list, and it reads: anything that is not a single reading statement
 //     is refused here, whatever asked for it.
-const version = "1.0.1"
+const version = "1.0.2"
 
 // Reader is the whole of what Veytriq needs from a database. Each kind of database is one file that does this.
 type Reader interface {
@@ -195,9 +195,13 @@ func carryOut(ctx context.Context, reader Reader, j job) (any, error) {
 	case "readSelf":
 		var args struct {
 			Schemas []string `json:"schemas"`
+			Sizes   *bool    `json:"sizes"`
 		}
 		_ = json.Unmarshal(j.Args, &args)
 		self, err := reader.ReadSelf(ctx, args.Schemas)
+		if answer, ok := self.(map[string]any); ok && args.Sizes != nil && !*args.Sizes {
+			dropSizes(answer)
+		}
 		if err != nil || j.inside {
 			return self, err
 		}

@@ -43,3 +43,14 @@ func TestGatherSelfKeepsWhatCouldBeRead(t *testing.T) {
 		t.Fatal("a schema name that is not plain reached a statement")
 	}
 }
+
+func TestDropSizesLeavesTheRest(t *testing.T) {
+	answer := map[string]any{"counts": []map[string]any{{"list": "bookings", "rows": int64(613)}}, "views": []map[string]any{{"name": "v"}}}
+	dropSizes(answer)
+	if got := answer["counts"].([]map[string]any); len(got) != 0 {
+		t.Fatalf("sizes left: %v", got)
+	}
+	if got := answer["views"].([]map[string]any); len(got) != 1 {
+		t.Fatalf("the rest was lost: %v", got)
+	}
+}

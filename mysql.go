@@ -393,12 +393,17 @@ func (r *myReader) each(ctx context.Context, text string, scan func(rows *sql.Ro
 // ReadStructure reads the catalogue and nothing else: the lists, details, kinds and keys of the one database
 // the login was pointed at.
 func (r *myReader) ReadStructure(ctx context.Context) (any, error) {
-	type found struct{ schema, name string }
+	type found struct{ schema, name, kind string }
 	var tables []found
-	err := r.each(ctx, "select table_schema, table_name from information_schema.tables where table_schema = database() and table_type in ('BASE TABLE', 'VIEW') order by table_schema, table_name", func(rows *sql.Rows) error {
+	err := r.each(ctx, "select table_schema, table_name, table_type from information_schema.tables where table_schema = database() and table_type in ('BASE TABLE', 'VIEW') order by table_schema, table_name", func(rows *sql.Rows) error {
 		var f found
-		if err := rows.Scan(&f.schema, &f.name); err != nil {
+		var tableType string
+		if err := rows.Scan(&f.schema, &f.name, &tableType); err != nil {
 			return err
+		}
+		f.kind = "table"
+		if strings.EqualFold(tableType, "VIEW") {
+			f.kind = "view"
 		}
 		if allPlain(f.schema, f.name) {
 			tables = append(tables, f)
@@ -472,7 +477,7 @@ func (r *myReader) ReadStructure(ctx context.Context) (any, error) {
 	}
 	out := structure{Engine: "mysql", Tables: []table{}}
 	for _, t := range tables {
-		entry := table{Schema: t.schema, Name: t.name, Columns: columns[t.name], PrimaryKey: primary[t.name], ForeignKeys: foreign[t.name]}
+		entry := table{Schema: t.schema, Name: t.name, Kind: t.kind, Columns: columns[t.name], PrimaryKey: primary[t.name], ForeignKeys: foreign[t.name]}
 		if entry.Columns == nil {
 			entry.Columns = []column{}
 		}
@@ -484,6 +489,7 @@ func (r *myReader) ReadStructure(ctx context.Context) (any, error) {
 		}
 		out.Tables = append(out.Tables, entry)
 	}
+	onlyReadableLinks(out.Tables)
 	return out, nil
 }
 

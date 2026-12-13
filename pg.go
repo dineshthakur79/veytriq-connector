@@ -108,13 +108,18 @@ type foreignKey struct {
 type table struct {
 	Schema      string       `json:"schema"`
 	Name        string       `json:"name"`
+	Kind        string       `json:"kind,omitempty"`
 	Columns     []column     `json:"columns"`
 	PrimaryKey  []string     `json:"primaryKey"`
 	ForeignKeys []foreignKey `json:"foreignKeys"`
+	// Partly is set where the login may read only some of the list's details.
+	Partly bool `json:"partly,omitempty"`
 }
 type structure struct {
 	Engine string  `json:"engine"`
 	Tables []table `json:"tables"`
+	// Unread counts the lists the login may not read at all.
+	Unread int `json:"unread,omitempty"`
 }
 
 func allPlain(names ...string) bool {
@@ -136,10 +141,13 @@ func cut(text string, n int) string {
 // ReadStructure reads the catalogue and nothing else: the lists, details, kinds and keys the login can see.
 func (r *pgReader) ReadStructure(ctx context.Context) (any, error) {
 	type found struct {
-		schema, name string
-		oid          uint32
+		schema, name, kind string
+		oid                uint32
+		partly             bool
 	}
-	rows, err := r.conn.Query(ctx, `select n.nspname::text, c.relname::text, c.oid::int8
+	rows, err := r.conn.Query(ctx, `select n.nspname::text, c.relname::text, c.oid::int8, c.relkind::text,
+         exists (select 1 from pg_attribute a where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+           and not has_column_privilege(c.oid, a.attnum, 'SELECT'))
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
        where c.relkind in ('r', 'p', 'v', 'm') and `+userSchema+`
          and has_schema_privilege(n.oid, 'USAGE') and has_any_column_privilege(c.oid, 'SELECT')
@@ -151,11 +159,16 @@ func (r *pgReader) ReadStructure(ctx context.Context) (any, error) {
 	for rows.Next() {
 		var f found
 		var oid int64
-		if err := rows.Scan(&f.schema, &f.name, &oid); err != nil {
+		var relkind string
+		if err := rows.Scan(&f.schema, &f.name, &oid, &relkind, &f.partly); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		f.oid = uint32(oid)
+		f.kind = "table"
+		if relkind == "v" || relkind == "m" {
+			f.kind = "view"
+		}
 		if allPlain(f.schema, f.name) {
 			tables = append(tables, f)
 		}
@@ -243,8 +256,13 @@ func (r *pgReader) ReadStructure(ctx context.Context) (any, error) {
 	}
 
 	out := structure{Engine: "postgresql", Tables: []table{}}
+	if err := r.conn.QueryRow(ctx, `select count(*)::int from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where c.relkind in ('r', 'p', 'v', 'm') and `+userSchema+`
+         and has_schema_privilege(n.oid, 'USAGE') and not has_any_column_privilege(c.oid, 'SELECT')`).Scan(&out.Unread); err != nil {
+		return nil, err
+	}
 	for _, t := range tables {
-		entry := table{Schema: t.schema, Name: t.name, Columns: columns[t.oid], PrimaryKey: primary[t.oid], ForeignKeys: foreign[t.oid]}
+		entry := table{Schema: t.schema, Name: t.name, Kind: t.kind, Columns: columns[t.oid], PrimaryKey: primary[t.oid], ForeignKeys: foreign[t.oid], Partly: t.partly}
 		if entry.Columns == nil {
 			entry.Columns = []column{}
 		}
@@ -256,6 +274,7 @@ func (r *pgReader) ReadStructure(ctx context.Context) (any, error) {
 		}
 		out.Tables = append(out.Tables, entry)
 	}
+	onlyReadableLinks(out.Tables)
 	return out, nil
 }
 

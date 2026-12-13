@@ -376,8 +376,8 @@ func TestTheRecordOfTotalsSentHoldsUnderStrain(t *testing.T) {
 	if aside, _ := filepath.Glob(totalsFile() + ".unreadable-*"); len(aside) != 1 {
 		t.Error("an unreadable record was not set aside")
 	}
-	// What cannot be remembered is not sent.
-	if runtime.GOOS != "windows" {
+	// What cannot be remembered is not sent. Not as root (a server build): root writes into a read-only folder.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		_ = os.Chmod(home, 0o500)
 		defer os.Chmod(home, 0o700)
 		u := plan(504)

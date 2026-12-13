@@ -1,9 +1,9 @@
 # SHA-256 of the six programs of the connector for databases, built from this source with sh reproduce.sh
 # (Go as named on go.mod's toolchain line, -trimpath, no build stamps). reproduce.sh checks its own build against them.
 # Not covered: the Mac .zip (its program carries an ad-hoc mark when built on a Mac) and the connector for files.
-751284b88358726f83bcf2dc47eb4e71308b8114930e13accbb990996787d05f  veytriq-connector-darwin-amd64
-2f25e32cb908d132cd4f231d95b0dda983333519250fbf58077e2117d3735f18  veytriq-connector-darwin-arm64
-cceecc892d54c5c4a3acd03a3829d98ad009b7f7488a6366b311e95b1b6c1315  veytriq-connector-linux-amd64
-31783a0b49157659d6996553f8986586068c70f776f699c2a419b363563057c4  veytriq-connector-linux-arm64
-cc1a24da3e2126da43b708166d6af63848c6da4653ac758dfea15043dc6ff0e8  veytriq-connector-windows-amd64
-f41b378d370918e89c0117c82fcdcc0fce27d91a5073591b96dc55cf341f22d7  veytriq-connector-windows-arm64
+f0c93ff9ec03967663fd65073163429886f4f87605745fac4dbba76f16e8467f  veytriq-connector-darwin-amd64
+5e5c414bec10b99dd69091ebf85a0f5e192aba2f6e78dc4b642a7c8efd97756d  veytriq-connector-darwin-arm64
+5968cd1a2b6b59982e4cd28e9f41da3d47b67244af5bcd314ca8d3882386c0ad  veytriq-connector-linux-amd64
+f84164d9641f4daefde715bb29f43acf60f4d59ed1e226573066a7cad413e123  veytriq-connector-linux-arm64
+12ede59c5e062593e319385f4b9efaba58eeb5a390e13036b79c8fc8cc920de1  veytriq-connector-windows-amd64
+d299009bff79e2ae64ea503898847ffc25c9f46b9a82ef1dca74085ca3b7b982  veytriq-connector-windows-arm64

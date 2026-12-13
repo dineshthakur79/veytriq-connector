@@ -33,6 +33,12 @@ func clip(text string, most int) string {
 	return text
 }
 
+// dropSizes empties the statistics' counts of whole lists. They count every company's entries together, so none
+// leave this computer where Veytriq says the system holds several companies.
+func dropSizes(answer map[string]any) {
+	answer["counts"] = []map[string]any{}
+}
+
 // gatherSelf runs each part with run (which gives every column as text, nil where empty) and builds the answer.
 func gatherSelf(ctx context.Context, parts []selfPart, run func(ctx context.Context, text string, width int) ([][]*string, error)) map[string]any {
 	out := map[string][]map[string]any{}
@@ -120,6 +126,15 @@ func scanText(rows *sql.Rows, width int) ([]*string, error) {
 
 var plainSchema = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
+// pgReadable says that the login may read the list c, or at least one detail of it.
+const pgReadable = `has_schema_privilege(c.relnamespace, 'USAGE') and has_any_column_privilege(c.oid, 'SELECT')`
+
+// pgHiddenNames are the names no readable list shares, of the lists the login may not read, anywhere in the database.
+const pgHiddenNames = `select c.relname::text, null::text from pg_class c join pg_namespace n on n.oid = c.relnamespace
+	where c.relkind in ('r','p','v','m','f') and ` + userSchema + ` and not (` + pgReadable + `)
+	except select c.relname::text, null::text from pg_class c join pg_namespace n on n.oid = c.relnamespace
+	where c.relkind in ('r','p','v','m','f') and ` + userSchema + ` and ` + pgReadable
+
 // pgSelfParts are the statements for PostgreSQL, for the schemas named (plain names only).
 func pgSelfParts(schemas []string) []selfPart {
 	kept := []string{}
@@ -132,30 +147,41 @@ func pgSelfParts(schemas []string) []selfPart {
 		kept = []string{"'public'"}
 	}
 	in := "(" + strings.Join(kept, ",") + ")"
+	// every says that each detail numbered in the array (a key's, an index's) may be read; 0 is an expression.
+	every := func(details string) string {
+		return ` and not exists (select 1 from unnest(` + details + `) k(num) where k.num > 0 and not has_column_privilege(c.oid, k.num, 'SELECT'))`
+	}
+	// columns is information_schema.columns held to the details that may be read.
+	columns := `information_schema.columns i join pg_namespace n on n.nspname = i.table_schema
+			join pg_class c on c.relnamespace = n.oid and c.relname = i.table_name
+			join pg_attribute a on a.attrelid = c.oid and a.attname = i.column_name`
+	readableColumn := pgReadable + ` and has_column_privilege(c.oid, a.attnum, 'SELECT')`
 	return []selfPart{
 		{"comments", "comments", `select c.relname::text, a.attname::text, d.description::text from pg_description d
 			join pg_class c on c.oid = d.objoid and d.classoid = 'pg_class'::regclass join pg_namespace n on n.oid = c.relnamespace
 			left join pg_attribute a on a.attrelid = c.oid and a.attnum = d.objsubid and d.objsubid > 0
-			where n.nspname in ` + in + ` and c.relkind in ('r','v','m','p') limit 5000`},
-		{"views", "views", `select viewname::text, definition::text from pg_views where schemaname in ` + in + ` limit 300`},
+			where n.nspname in ` + in + ` and c.relkind in ('r','v','m','p') and ` + pgReadable + `
+			and (d.objsubid = 0 or has_column_privilege(c.oid, a.attnum, 'SELECT')) limit 5000`},
+		{"views", "views", `select v.viewname::text, v.definition::text from pg_views v join pg_namespace n on n.nspname = v.schemaname
+			join pg_class c on c.relnamespace = n.oid and c.relname = v.viewname where v.schemaname in ` + in + ` and ` + pgReadable + ` limit 300`},
 		{"routines", "routines", `select p.proname::text, case p.prokind when 'p' then 'procedure' else 'function' end, pg_get_functiondef(p.oid)::text
 			from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ` + in + ` and p.prokind in ('f','p') limit 300`},
 		{"triggers", "routines", `select t.tgname::text, 'trigger', pg_get_triggerdef(t.oid)::text from pg_trigger t join pg_class c on c.oid = t.tgrelid
-			join pg_namespace n on n.oid = c.relnamespace where n.nspname in ` + in + ` and not t.tgisinternal limit 300`},
+			join pg_namespace n on n.oid = c.relnamespace where n.nspname in ` + in + ` and not t.tgisinternal and ` + pgReadable + ` limit 300`},
 		{"rules", "checks", `select c.relname::text, pg_get_constraintdef(k.oid)::text from pg_constraint k join pg_class c on c.oid = k.conrelid
-			join pg_namespace n on n.oid = c.relnamespace where n.nspname in ` + in + ` and k.contype = 'c' limit 2000`},
+			join pg_namespace n on n.oid = c.relnamespace where n.nspname in ` + in + ` and k.contype = 'c' and ` + pgReadable + every("k.conkey") + ` limit 2000`},
 		{"unique rules", "uniques", `select c.relname::text, (select string_agg(a.attname::text, ',' order by a.attnum) from pg_attribute a where a.attrelid = c.oid and a.attnum = any(k.conkey))
-			from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname in ` + in + ` and k.contype = 'u' limit 2000`},
+			from pg_constraint k join pg_class c on c.oid = k.conrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname in ` + in + ` and k.contype = 'u' and ` + pgReadable + every("k.conkey") + ` limit 2000`},
 		{"indexes", "indexes", `select c.relname::text, (select string_agg(a.attname::text, ',') from pg_attribute a where a.attrelid = c.oid and a.attnum = any(i.indkey::int2[])), i.indisunique::text
-			from pg_index i join pg_class c on c.oid = i.indrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname in ` + in + ` and not i.indisprimary limit 5000`},
-		{"computed details", "computed", `select table_name::text, column_name::text, generation_expression::text from information_schema.columns
-			where table_schema in ` + in + ` and is_generated = 'ALWAYS' limit 2000`},
+			from pg_index i join pg_class c on c.oid = i.indrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname in ` + in + ` and not i.indisprimary and ` + pgReadable + every("i.indkey::int2[]") + ` limit 5000`},
+		{"computed details", "computed", `select i.table_name::text, i.column_name::text, i.generation_expression::text from ` + columns + `
+			where i.table_schema in ` + in + ` and i.is_generated = 'ALWAYS' and ` + readableColumn + ` limit 2000`},
 		{"statistics", "counts", `select c.relname::text, case when c.reltuples < 0 then null else c.reltuples::text end,
 			greatest(s.last_autovacuum, s.last_vacuum, s.last_autoanalyze, s.last_analyze)::text
 			from pg_class c join pg_namespace n on n.oid = c.relnamespace left join pg_stat_user_tables s on s.relid = c.oid
-			where n.nspname in ` + in + ` and c.relkind in ('r','p') limit 10000`},
-		{"defaults", "defaults", `select table_name::text, column_name::text, column_default::text from information_schema.columns
-			where table_schema in ` + in + ` and column_default is not null and column_default not like 'nextval(%' limit 5000`},
+			where n.nspname in ` + in + ` and c.relkind in ('r','p') and ` + pgReadable + ` limit 10000`},
+		{"defaults", "defaults", `select i.table_name::text, i.column_name::text, i.column_default::text from ` + columns + `
+			where i.table_schema in ` + in + ` and i.column_default is not null and i.column_default not like 'nextval(%' and ` + readableColumn + ` limit 5000`},
 	}
 }
 
@@ -221,7 +247,7 @@ func sqlRunner(conn querier) func(ctx context.Context, text string, width int) (
 
 // ReadSelf for PostgreSQL: each statement in its own read-only transaction.
 func (r *pgReader) ReadSelf(ctx context.Context, schemas []string) (any, error) {
-	return gatherSelf(ctx, pgSelfParts(schemas), func(ctx context.Context, text string, width int) ([][]*string, error) {
+	run := func(ctx context.Context, text string, width int) ([][]*string, error) {
 		tx, err := r.conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 		if err != nil {
 			return nil, err
@@ -245,15 +271,37 @@ func (r *pgReader) ReadSelf(ctx context.Context, schemas []string) (any, error) 
 			out = append(out, values)
 		}
 		return out, rows.Err()
-	}), nil
+	}
+	answer := gatherSelf(ctx, pgSelfParts(schemas), run)
+	rows, err := run(ctx, pgHiddenNames, 2)
+	if err != nil {
+		// Without knowing which names to hold back, nothing that could carry one is sent.
+		keepItems(answer, func(string, map[string]any) bool { return false })
+		answer["unreadable"] = append(answer["unreadable"].([]string), "list rights")
+		return answer, nil
+	}
+	hidden := []string{}
+	for _, row := range rows {
+		if row[0] != nil {
+			hidden = append(hidden, *row[0])
+		}
+	}
+	withoutHiddenNames(answer, hidden)
+	return answer, nil
 }
 
 // ReadSelf for SQL Server.
 func (r *msReader) ReadSelf(ctx context.Context, _ []string) (any, error) {
-	return gatherSelf(ctx, msSelfParts, sqlRunner(r.conn)), nil
+	run := sqlRunner(r.conn)
+	return heldToReadable(ctx, gatherSelf(ctx, msSelfParts, run), run,
+		`select s.name, o.name from sys.objects o join sys.schemas s on s.schema_id = o.schema_id
+		where o.type in ('U','V','IF','TF','SN') and o.is_ms_shipped = 0 and `+msAnyDetail("SELECT")), nil
 }
 
 // ReadSelf for MySQL.
 func (r *myReader) ReadSelf(ctx context.Context, _ []string) (any, error) {
-	return gatherSelf(ctx, mySelfParts, sqlRunner(r.conn)), nil
+	run := sqlRunner(r.conn)
+	return heldToReadable(ctx, gatherSelf(ctx, mySelfParts, run), run,
+		`select distinct table_schema, table_name from information_schema.columns
+		where table_schema = database() and find_in_set('select', privileges) > 0`), nil
 }

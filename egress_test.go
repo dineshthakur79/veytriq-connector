@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestOnlyVeytriqAndApprovedDestinationsMayBeReached(t *testing.T) {
@@ -116,6 +117,15 @@ func TestTheTunnelLetsOutOnlyWhatIsApprovedAndRecordsEverySending(t *testing.T) 
 		t.Errorf("a plain request was not refused")
 	}
 	door.Close()
+	// A tunnel is recorded once both its directions have ended, which closing the server does not wait for.
+	for until := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		mu.Lock()
+		n := len(sent)
+		mu.Unlock()
+		if n >= 4 || time.Now().After(until) {
+			break
+		}
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(dialled) != 1 || dialled[0] != "smtp.example.com:587" {

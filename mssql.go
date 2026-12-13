@@ -310,19 +310,24 @@ func (r *msReader) query(ctx context.Context, text string, each func(rows *sql.R
 // ReadStructure reads the catalogue and nothing else: the lists, details, kinds and keys the login can see.
 func (r *msReader) ReadStructure(ctx context.Context) (any, error) {
 	type found struct {
-		schema, name string
-		id           int64
+		schema, name, kind string
+		id                 int64
 	}
 	var tables []found
 	known := map[int64]bool{}
-	err := r.query(ctx, `select s.name as [schema], o.name as name, o.object_id as id
+	err := r.query(ctx, `select s.name as [schema], o.name as name, o.object_id as id, o.type as kind
            from sys.objects o join sys.schemas s on s.schema_id = o.schema_id
            where o.type in ('U', 'V') and o.is_ms_shipped = 0
              and `+msAnyDetail("SELECT")+`
            order by s.name, o.name`, func(rows *sql.Rows) error {
 		var f found
-		if err := rows.Scan(&f.schema, &f.name, &f.id); err != nil {
+		var kind string
+		if err := rows.Scan(&f.schema, &f.name, &f.id, &kind); err != nil {
 			return err
+		}
+		f.kind = "table"
+		if strings.TrimSpace(kind) == "V" {
+			f.kind = "view"
 		}
 		if allPlain(f.schema, f.name) {
 			tables = append(tables, f)
@@ -431,7 +436,7 @@ func (r *msReader) ReadStructure(ctx context.Context) (any, error) {
 
 	out := structure{Engine: "sqlserver", Tables: []table{}}
 	for _, t := range tables {
-		entry := table{Schema: t.schema, Name: t.name, Columns: columns[t.id], PrimaryKey: primary[t.id], ForeignKeys: foreign[t.id]}
+		entry := table{Schema: t.schema, Name: t.name, Kind: t.kind, Columns: columns[t.id], PrimaryKey: primary[t.id], ForeignKeys: foreign[t.id]}
 		if entry.Columns == nil {
 			entry.Columns = []column{}
 		}
@@ -443,6 +448,7 @@ func (r *msReader) ReadStructure(ctx context.Context) (any, error) {
 		}
 		out.Tables = append(out.Tables, entry)
 	}
+	onlyReadableLinks(out.Tables)
 	return out, nil
 }
 
